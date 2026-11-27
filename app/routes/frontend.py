@@ -2,6 +2,7 @@
 Frontend routes.
 
 GET /         — the main page (minimalist retro design), or JSON for clients that ask only for JSON.
+GET /help      — how to use the site.
 GET /manifest.webmanifest — the installed app's name and icons (site.yaml).
 GET /robots.txt, /sitemap.xml — search engines and AI search may crawl, AI training is asked not to; the page is "/".
 GET /archive, /retro — old URLs (the removed classic page, an evaluation URL); redirect to /.
@@ -110,6 +111,19 @@ def _shared_tab(request: Request) -> dict:
         return {"title": site.name, "url": _site_url(request)}
     query = f"?region={region}" + (f"&topic={topic}" if topic else "")
     return {"title": " · ".join(p for p in (site.name, region, topic) if p), "url": _site_url(request) + query}
+
+
+@router.api_route("/help", methods=["GET", "HEAD"], include_in_schema=False)
+@limiter.limit(settings.API_RATE_LIMIT)
+async def help_page(request: Request):
+    """How to use the site: its tabs (from the config), keys, search and settings. Linked from the header."""
+    nonce = secrets.token_urlsafe(16)
+    catalog = get_catalog()
+    response = templates.TemplateResponse(
+        request, "help.html", {"site": get_site(), "csp_nonce": nonce, "assets": _ASSETS, "default_theme": settings.DEFAULT_THEME,
+                               "regions": catalog.view_ids, "topics": [t.id for t in catalog.topics], "site_url": _site_url(request)})
+    response.headers["Content-Security-Policy"] = _CSP.format(nonce=nonce)
+    return response
 
 
 def _site_url(request: Request) -> str:

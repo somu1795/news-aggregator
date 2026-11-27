@@ -688,3 +688,40 @@ def test_moon_page_lists_the_phase_names_itself(client):
     names = re.findall(r"<li>([a-z ]+)</li>", html.split('<ol id="phase-names">')[1].split("</ol>")[0])
     assert names == ["new moon", "waxing crescent", "first quarter", "waxing gibbous", "full moon", "waning gibbous",
                      "last quarter", "waning crescent"]
+
+
+# --- The help page: how to use the site ---
+
+def test_help_page_is_served_with_a_way_back(client):
+    response = client.get("/help", headers={"Accept": "text/html"})
+    assert response.status_code == 200 and "text/html" in response.headers["content-type"]
+    assert "NEWS.TXT / help" in response.text and re.search(r"<title>[^<]+ / help</title>", response.text)
+    assert re.search(r'<a id="back" href="/"', response.text)
+
+
+def test_help_page_names_every_tab_and_key_from_the_config(client):
+    from catalog import get_catalog
+    text = client.get("/help", headers={"Accept": "text/html"}).text
+    catalog = get_catalog()
+    for tab in catalog.view_ids + [t.id for t in catalog.topics]:
+        assert f"<b>{tab}</b>" in text
+    for key in ("1", "t", "/", "s", "r", "d", "a", "Esc"):
+        assert f'<span class="key">{key}</span>' in text
+    assert "curl https://testserver/all.txt" in text  # The site's own address
+
+
+def test_help_page_has_the_content_security_policy(client):
+    response = client.get("/help", headers={"Accept": "text/html"})
+    csp = response.headers["content-security-policy"]
+    nonce = csp.split("script-src 'nonce-")[1].split("'")[0]
+    assert re.search(rf'<link rel="stylesheet" href="/static/retro\.css\?v=\w+" nonce="{nonce}">', response.text)
+    assert "<script>" not in response.text and f'<script nonce="{nonce}">' in response.text
+    assert "<style" not in response.text and "style=" not in response.text and "unsafe-inline" not in csp
+
+
+def test_help_page_answers_head(client):
+    assert client.head("/help").status_code == 200
+
+
+def test_the_page_links_to_help(client):
+    assert re.search(r'<a href="/help"[^>]*>help</a>', client.get("/", headers={"Accept": "text/html"}).text)

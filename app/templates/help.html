@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ default_theme }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="How to use {{ site.name }}: its tabs, keys, search and settings.">
+    <title>{{ site.name }} / help</title>
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="{{ '#120f0a' if default_theme == 'dark' else '#f3efe4' }}">
+    <script nonce="{{ csp_nonce }}">
+        // The theme chosen on the news page, and b for back, as on the moon page
+        (function () {
+            try {
+                var theme = localStorage.getItem("retroTheme");
+                if (theme === "dark" || theme === "light") document.documentElement.setAttribute("data-theme", theme);
+            } catch (e) {}
+            document.addEventListener("keydown", function (event) {
+                if (event.key === "b" && !event.ctrlKey && !event.metaKey && !event.altKey) location.href = "/";
+            });
+        })();
+    </script>
+    <link rel="stylesheet" href="{{ assets['retro.css'] }}" nonce="{{ csp_nonce }}">
+</head>
+<body class="help-page">
+    <header>
+        <div class="masthead">
+            <h1>{{ site.name | upper }} / help<span class="cursor blink">_</span></h1>
+            <nav aria-label="Controls">
+                <a id="back" href="/" title="Back to the news (b)">[<span class="key">b</span>]ack</a>
+            </nav>
+        </div>
+        <hr class="rule">
+    </header>
+
+    <main>
+        <p>{{ site.description }} Each region's tab is built from that region's own news outlets.</p>
+
+        <h2>tabs</h2>
+        <p>Regions: {% for r in regions %}<b>{{ r }}</b>{{ " · " if not loop.last }}{% endfor %}.
+            Press <span class="key">1</span>–<span class="key">{{ regions | length }}</span> to switch.</p>
+        <p>Topics: <b>everything</b> · {% for t in topics %}<b>{{ t }}</b>{{ " · " if not loop.last }}{% endfor %}.
+            Press <span class="key">t</span> for the next one, <span class="key">Shift+t</span> for the previous.
+            Any region works with any topic.</p>
+        <p>Tabs are links: copy one to share that tab. The tab you were on opens again next time.</p>
+
+        <h2>reading</h2>
+        <ul>
+            <li>Each headline shows its source, its website and how old it is. Links open the article.</li>
+            <li><b>+3 sources</b>: other outlets carrying the same story. Open it to see their headlines.</li>
+            <li><b>summary</b>: a short machine summary of the article. It may contain errors.</li>
+            <li><b>discuss</b>: the Hacker News comments, for Hacker News stories.</li>
+            <li><b>snap</b>, under an open summary: saves the headline and its summary as an image to share.</li>
+            <li>Stories that have led a tab for two hours make room for newer ones.</li>
+        </ul>
+
+        <h2>search</h2>
+        <p>Press <span class="key">/</span> and type. It searches every tab's headlines and summaries, then older headlines
+            back to mid-October. Each word you type must start a word (<i>elect</i> finds <i>election</i>), and a misspelled word
+            is searched as the closest real one. <span class="key">Esc</span> closes it.</p>
+
+        <h2>keys</h2>
+        <ul>
+            <li><span class="key">1</span>–<span class="key">{{ regions | length }}</span> region, <span class="key">t</span> topic</li>
+            <li><span class="key">/</span> search, <span class="key">Esc</span> close it</li>
+            <li><span class="key">s</span> sort: the mix, newest, oldest or random</li>
+            <li><span class="key">r</span> refresh, <span class="key">d</span> dark or light</li>
+            <li><span class="key">a</span> advanced settings (below)</li>
+        </ul>
+
+        <h2>advanced</h2>
+        <ul>
+            <li><b>site icons</b>: each website's icon before its headlines.</li>
+            <li><b>snap</b>: what comes with a snap image: its link copied, the link as the caption, the headline and link as text, or no snap button.</li>
+            <li><b>auto refresh</b>: refresh the open tab every 5, 15, 30 or 60 minutes.</li>
+            <li><b>back action</b>: the Back button leaves the site, or returns to the last tab.</li>
+            <li><b>bypass</b>: an archive link beside headlines from paywalled sites.</li>
+            <li><b>install</b>: install {{ site.name }} as an app, when your browser offers it.</li>
+            <li><b>reset</b>: forget every setting on this device.</li>
+        </ul>
+
+        <h2>more</h2>
+        <ul>
+            <li>The moon in the header is the moon now, as seen where you are. Open it for the
+                <a href="/moon">moon page</a>: its orbit, phases and the next 30 days.</li>
+            <li><a href="/stats/">stats</a>: a world map of how worrying each country's news is, with dots for unusual spikes.
+                Tap a country for its stories.</li>
+            <li>In a terminal: <code>curl {{ site_url }}all.txt</code>, or any tab, like <code>curl {{ site_url }}{{ regions[1] if regions | length > 1 else regions[0] }}/{{ topics[1] if topics | length > 1 else topics[0] }}.txt</code>.
+                The same headlines as JSON: <code>{{ site_url }}api/headlines?region={{ regions[0] }}</code>.</li>
+        </ul>
+
+        <h2>privacy</h2>
+        <p>No accounts, no ads, no trackers. The page loads nothing from other websites, the icons included.
+            Your settings stay in your browser, and searches aren't logged.</p>
+    </main>
+
+    <footer>
+        <hr class="rule">
+        <p>-- end of transmission --</p>
+    </footer>
+</body>
+</html>

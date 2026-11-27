@@ -353,6 +353,7 @@ Consequence: a newly published snapshot reaches users within about 5s, and the A
 | Endpoint | Response |
 | --- | --- |
 | `GET /` | Main page (with `Vary: Accept`); small JSON status only when the client accepts `application/json` and not `text/html`. Crawlers and tools sending `*/*` or nothing get the page. |
+| `GET /help` | How to use the site (`templates/help.html`, linked from the header): the tabs (listed from the config), reading a headline, search, the keys, the advanced row, the moon and stats pages, the plain-text tabs, and privacy. Static HTML under the page's security policy; a small inline script (with the nonce) applies the theme chosen on the news page and takes `b` for back. |
 | `GET /moon` | The moon page (HTML only, the same security policy as `/`), linked from the header moon. |
 | `GET /robots.txt`, `GET /sitemap.xml` | Built from the request's host. Search engines and AI search readers may crawl; AI training crawlers are disallowed, with `Content-Signal: search=yes, ai-train=no`. (Cloudflare's managed robots.txt, used while the origin had none, is no longer served.) |
 | `GET /archive`, `GET /retro` | Old URLs; redirect to `/`. |
