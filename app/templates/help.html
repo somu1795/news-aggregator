@@ -85,7 +85,7 @@
         <ul>
             <li>The moon in the header is the moon now, as seen where you are. Open it for the
                 <a href="/moon">moon page</a>: its orbit, phases and the next 30 days.</li>
-            <li><a href="/stats/">stats</a>: a world map of how worrying each country's news is, with dots for unusual spikes.
+            <li><a href="/heatmap/">heatmap</a>: a world map of how worrying each country's news is, with dots for unusual spikes.
                 Tap a country for its stories.</li>
             <li>In a terminal: <code>curl {{ site_url }}all.txt</code>, or any tab, like <code>curl {{ site_url }}{{ regions[1] if regions | length > 1 else regions[0] }}/{{ topics[1] if topics | length > 1 else topics[0] }}.txt</code>.
                 The same headlines as JSON: <code>{{ site_url }}api/headlines?region={{ regions[0] }}</code>.</li>

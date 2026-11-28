@@ -85,7 +85,7 @@ So request volume costs almost nothing upstream or in Redis, and users keep gett
 ### Caddy (`caddy` service)
 - **Role**: Internal reverse proxy and load balancer. TLS is terminated at Cloudflare; the tunnel connector (`cloudflared`) reaches Caddy over the Docker network. Its port is also open to the LAN (e.g. for `/metrics`).
 - **Client IP trust**: `trusted_proxies` lists the peers allowed to tell Caddy the real client IP: private ranges (the Docker network the connector uses, and the LAN). For those peers Caddy reads `CF-Connecting-IP`, `X-Real-IP` or `X-Forwarded-For`; for anyone else it uses the connection's own IP. It then **overwrites** `X-Real-IP` before proxying, so clients can't spoof the IP used for rate limiting.
-- Serves `/stats/` itself: the page's static files from its image, and `heatmap.json` from the volume the stats service writes, so the page needs neither the app nor the worker to load.
+- Serves `/heatmap/` itself: the page's static files from its image, and `heatmap.json` from the volume the stats service writes, so the page needs neither the app nor the worker to load.
 - Compresses responses (zstd/gzip), except those the app already compressed (the headline snapshots, §5), and health-checks app containers via `/health`. It serves `/admin/*` only to direct requests from private (LAN) addresses: requests through the tunnel (they carry Cloudflare's `CF-Connecting-IP` header) and from public addresses get 403.
 
 ### API (`app` service)
@@ -129,7 +129,7 @@ So request volume costs almost nothing upstream or in Redis, and users keep gett
 - Runs on the Intel NPU (`/dev/accel`); falls back to the CPU if the NPU can't be used.
 
 ### Stats (`stats` service)
-- `stats/`, its own image: the heatmap of the `/stats/` page. It reads the stream `stats:items`, keeps its own SQLite file (`/data/stats.db` in `stats_data`, 30 days) and writes `heatmap.json` to `stats_public`, which Caddy serves. No request reaches it and nothing depends on it, so it has no API; it needs Redis only, and neither the GPU nor the internet.
+- `stats/`, its own image: the `/heatmap/` page. It reads the stream `stats:items`, keeps its own SQLite file (`/data/stats.db` in `stats_data`, 30 days) and writes `heatmap.json` to `stats_public`, which Caddy serves. No request reaches it and nothing depends on it, so it has no API; it needs Redis only, and neither the GPU nor the internet.
 - **The stream:** after each fetch the refresher adds every link it hasn't sent since it started to `stats:items` (`services/stats_stream.py`): title, link, publisher, date, the feed's label and the title's fingerprint, whether or not any tab shows the headline. The fingerprint comes from the tagger (`POST /embed`, 100 links at a time; the story model's vector as float16, base64; a headline's is stored once made, and reused), so the worker loads no model; a link the tagger can't fingerprint yet (down or starting, or the 5 s are up after a restart) is sent with a later fetch. The worker connects as its own Redis user, which can read this stream and nothing else, from an internal network with no way out but Redis. It is capped (`STATS_STREAM_MAXLEN`, **30,000** entries, about 1.7 days, ~40 MB) with titles cut to 300 characters and oversized links left out, as Redis can't evict it, has a 5 s timeout and catches every error, so it can't affect a refresh. A refresher restart sends every link again; the worker drops repeats.
 - **Each minute** the worker takes up to 2,000 new entries and, as one transaction:
   1. drops Google's " - Publisher" from titles, feeds labelled `sport`, `culture`, `tech`, `science` or `nature`, and links it has seen; a headline dated over 7 days ago is noted as seen and not counted;
@@ -353,7 +353,7 @@ Consequence: a newly published snapshot reaches users within about 5s, and the A
 | Endpoint | Response |
 | --- | --- |
 | `GET /` | Main page (with `Vary: Accept`); small JSON status only when the client accepts `application/json` and not `text/html`. Crawlers and tools sending `*/*` or nothing get the page. |
-| `GET /help` | How to use the site (`templates/help.html`, linked from the header): the tabs (listed from the config), reading a headline, search, the keys, the advanced row, the moon and stats pages, the plain-text tabs, and privacy. Static HTML under the page's security policy; a small inline script (with the nonce) applies the theme chosen on the news page and takes `b` for back. |
+| `GET /help` | How to use the site (`templates/help.html`, linked from the header): the tabs (listed from the config), reading a headline, search, the keys, the advanced row, the moon and heatmap pages, the plain-text tabs, and privacy. Static HTML under the page's security policy; a small inline script (with the nonce) applies the theme chosen on the news page and takes `b` for back. |
 | `GET /moon` | The moon page (HTML only, the same security policy as `/`), linked from the header moon. |
 | `GET /robots.txt`, `GET /sitemap.xml` | Built from the request's host. Search engines and AI search readers may crawl; AI training crawlers are disallowed, with `Content-Signal: search=yes, ai-train=no`. (Cloudflare's managed robots.txt, used while the origin had none, is no longer served.) |
 | `GET /archive`, `GET /retro` | Old URLs; redirect to `/`. |
@@ -494,10 +494,10 @@ A visitor makes 2 requests per page load plus 1 per region viewed, so 100/minute
 | Redis down | Every worker keeps serving its in-memory copies; rate limits fall back to memory. `/health` reports `degraded` (HTTP 200), so Caddy keeps routing. Measured: 46,000+ requests at ~2,300 req/s during a 10s outage, 100% OK, p99 ≈ 420ms (same as with Redis up). |
 | Redis down and a worker has no snapshot | That worker returns 503 for that view, and its `/health` fails if it has no "all" snapshot. Only possible if Redis was empty or down when the worker started. |
 | Redis restarted | Snapshots, resolved URLs and counters are reloaded from disk. |
-| Stats worker stopped or failing | The site is unaffected. `/stats/` keeps its last file and shows its age. The worker catches up from the stream when it restarts; entries older than the stream's cap are skipped and logged. |
+| Stats worker stopped or failing | The site is unaffected. `/heatmap/` keeps its last file and shows its age. The worker catches up from the stream when it restarts; entries older than the stream's cap are skipped and logged. |
 | Stats stream can't be written | Logged (`Stats stream not written`); the refresh carries on and sends those links next time. |
-| `heatmap.json` missing or unreadable | `/stats/` says the stats are offline and shows a plain map. |
-| App down | `/stats/` still loads, unstyled, as Caddy serves it. |
+| `heatmap.json` missing or unreadable | `/heatmap/` says the stats are offline and shows a plain map. |
+| App down | `/heatmap/` still loads, unstyled, as Caddy serves it. |
 | Fresh install | `/api/headlines` returns 503 (`Retry-After: 10`) for the few seconds until the first refresh completes. Topic views follow one cycle later (5 min): the tagger's first start takes ~1.5 min. |
 
 `/health` returns 503 only when the worker cannot serve headlines at all. Staleness never fails the probe, because older headlines are better than taking the API offline.
@@ -518,7 +518,7 @@ There are no metrics: each service says what it does in its log (JSON lines, `do
 
 **Summarizer** — `Read articles` (counts per method, and failed) and `Summarized articles` every pass; `Judged story pairs`.
 
-**Stats** — its log says when Redis is unavailable, entries are skipped, or a whole batch is unusable, and `/stats/heatmap.json` carries `generated_at`, which the page shows as its age.
+**Stats** — its log says when Redis is unavailable, entries are skipped, or a whole batch is unusable, and `/heatmap/heatmap.json` carries `generated_at`, which the page shows as its age.
 
 **Tagger** — `docker compose logs tagger` shows each retrain's scores; `GET /health` (inside the network) the device, classifier version and stored headline count.
 

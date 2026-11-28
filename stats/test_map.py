@@ -1,4 +1,4 @@
-"""Tests for the map's grid of cells (caddy/static/stats/map.json, from build_map.py)."""
+"""Tests for the map's grid of cells (caddy/static/heatmap/map.json, from build_map.py)."""
 
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ ROOT = Path(__file__).parent
 
 @pytest.fixture(scope="module")
 def grid():
-    return json.loads((ROOT / "../caddy/static/stats/map.json").read_text())
+    return json.loads((ROOT / "../caddy/static/heatmap/map.json").read_text())
 
 
 def placed_countries():

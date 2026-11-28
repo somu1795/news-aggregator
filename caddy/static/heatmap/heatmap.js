@@ -1,7 +1,7 @@
 (function () {
     "use strict";
 
-    // Sub-tabs of the stats page; only one so far.
+    // Sub-tabs of the heatmap page; only one so far.
     var TABS = [{ id: "heatmap", label: "heatmap" }];
     var BLUE = [74, 144, 194], ORANGE = [232, 116, 44], RED = "#d9281e";
     var REFRESH_MS = 60000;  // The worker adds a red dot within a minute of a story's arrival
@@ -162,7 +162,7 @@
     // The story lists are most of the data, so they only load once a country is chosen
     function loadStories() {
         if (!stories) {
-            stories = fetch("/stats/stories.json", { cache: "no-cache" }).then(function (response) {
+            stories = fetch("/heatmap/stories.json", { cache: "no-cache" }).then(function (response) {
                 if (!response.ok) throw new Error(String(response.status));
                 return response.json();
             }).catch(function () {
@@ -238,7 +238,7 @@
     function offline() {
         data = null;
         chosen = null;
-        statusEl.textContent = "stats are offline";
+        statusEl.textContent = "the heatmap is offline";
         dotsEl.hidden = true;
         countryEl.hidden = true;
         redraw();
@@ -246,7 +246,7 @@
 
     function load() {
         lastLoad = Date.now();
-        fetch("/stats/heatmap.json", { cache: "no-cache" }).then(function (response) {
+        fetch("/heatmap/heatmap.json", { cache: "no-cache" }).then(function (response) {
             if (!response.ok) throw new Error(String(response.status));
             return response.json();
         }).then(function (json) {
@@ -296,7 +296,7 @@
 
     applySavedTheme();
     renderTabs();
-    fetch("/stats/map.json").then(function (response) { return response.json(); }).then(function (json) {
+    fetch("/heatmap/map.json").then(function (response) { return response.json(); }).then(function (json) {
         grid = json;
         load();
         setInterval(function () { if (!document.hidden) load(); }, REFRESH_MS);

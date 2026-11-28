@@ -1,5 +1,5 @@
 """
-Builds caddy/static/stats/map.json, the map's grid of cells. Run by hand, not in the service:
+Builds caddy/static/heatmap/map.json, the map's grid of cells. Run by hand, not in the service:
 
     python build_map.py <ne_50m_admin_0_countries.geojson> <world-countries countries.json>
 
@@ -75,7 +75,7 @@ def main(shapes_path, countries_path):
     output = {"width": WIDTH, "height": HEIGHT, "north": NORTH, "south": SOUTH,
               "names": {code: names.get(code, code) for code in sorted(shown)},
               "cells": [[x, y, code] for (x, y), code in sorted(cells.items())]}
-    path = here / "../caddy/static/stats/map.json"
+    path = here / "../caddy/static/heatmap/map.json"
     path.write_text(json.dumps(output, ensure_ascii=False, separators=(",", ":")))
     print(f"{len(cells)} cells, {len(shown)} countries, missing {sorted(wanted - shown)}")
 

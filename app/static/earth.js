@@ -1,5 +1,5 @@
 // Earth's face for the moon page (moon.js): the hemisphere centred on a place, its land and sea, and day and
-// night for a moment. Land comes from the stats page's map (caddy/static/stats/map.json, from Natural Earth):
+// night for a moment. Land comes from the heatmap page's map (caddy/static/heatmap/map.json, from Natural Earth):
 // 180 x 80 cells from 83 degrees north to 58 south, one bit each, packed as hex. Angles in degrees unless named.
 (function (root) {
     "use strict";

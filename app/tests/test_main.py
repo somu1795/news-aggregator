@@ -626,8 +626,20 @@ def test_the_site_is_named_by_its_config(client, monkeypatch):
     assert manifest.json()["name"] == "local.txt" and manifest.json()["description"] == "News of our town."
 
 
-def test_page_links_to_stats(client):
-    assert 'href="/stats/"' in client.get("/").text
+def test_page_and_help_link_to_the_heatmap(client):
+    assert re.search(r'<a href="/heatmap/"[^>]*>heatmap</a>', client.get("/").text)
+    assert 'href="/heatmap/"' in client.get("/help").text
+
+
+def test_the_heatmap_page_asks_caddy_only_for_what_it_serves_under_heatmap():
+    caddy = Path(__file__).parents[2] / "caddy"
+    caddyfile = (caddy / "Caddyfile").read_text()
+    assert "@heatmap path /heatmap/*" in caddyfile and "@heatmap_data path /heatmap/heatmap.json /heatmap/stories.json" in caddyfile
+    served = {"heatmap.json", "stories.json"} | {f.name for f in (caddy / "static" / "heatmap").iterdir()}
+    page = (caddy / "static" / "heatmap" / "index.html").read_text() + (caddy / "static" / "heatmap" / "heatmap.js").read_text()
+    asked = set(re.findall(r'"/heatmap/([^"]+)"', page))
+    assert asked >= {"heatmap.css", "heatmap.js", "heatmap.json", "stories.json", "map.json"} and asked <= served
+    assert "/stats" not in page
 
 
 def test_an_unexpected_error_tells_api_clients_nothing_about_the_server():
