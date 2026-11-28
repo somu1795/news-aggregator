@@ -61,8 +61,8 @@
 		file_server
 	}
 
-	# The heatmap page: static files baked into this image, and the heatmap the stats service
-	# writes to a shared volume. Neither touches the app or the stats service.
+	# The heatmap page: static files baked into this image, and the heatmap the heatmap service
+	# writes to a shared volume. Neither touches the app or the heatmap service.
 	redir /heatmap /heatmap/ 308
 	@heatmap path /heatmap/*
 	header @heatmap {
@@ -70,7 +70,7 @@
 	}
 	@heatmap_data path /heatmap/heatmap.json /heatmap/stories.json
 	handle @heatmap_data {
-		root * /srv/stats-data
+		root * /srv/heatmap-data
 		uri strip_prefix /heatmap
 		header Cache-Control "public, max-age=60"
 		file_server

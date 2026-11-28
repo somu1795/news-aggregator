@@ -1,5 +1,5 @@
 {
-  "stream": "stats:items",
+  "stream": "heatmap:items",
   "fields": {
     "title": "Kenya votes - Paper",
     "link": "https://example.com/1",

@@ -502,7 +502,7 @@ def test_a_database_from_before_summaries_gets_their_columns(tmp_path):
     assert db.execute("SELECT kind FROM story_candidates").fetchone() == ("title",)
 
 
-# Fingerprints for the stats service, which then needs no model of its own
+# Fingerprints for the heatmap service, which then needs no model of its own
 def test_each_headline_gets_its_story_fingerprint_as_float16(tagger):
     count = lambda: tagger.db.execute("SELECT COUNT(*) FROM headlines").fetchone()
     before = count()

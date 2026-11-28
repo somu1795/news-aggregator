@@ -18,7 +18,7 @@ POST /story-verdicts {"verdicts": [{"a", "b", "same", "model"}]}: its decisions,
 POST /summaries {"items": [{"title", "source", "summary"}]} -> {"embedded", "candidates"}: articles' summaries,
               which pair headlines worded apart for the judge
 POST /embed   {"items": [{"title", "source"}]} -> {"vectors": [base64 of float16[384], ...]}: each headline's
-              story-model fingerprint, for the stats service (which then needs no model); nothing is stored
+              story-model fingerprint, for the heatmap service (which then needs no model); nothing is stored
 GET  /health  device, model version, stored headline count
 
 Storage: every headline is stored once in SQLite (DATA_DIR/tagger.db) with its

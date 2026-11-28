@@ -58,7 +58,7 @@ class WordRelevance(ConstantModel):
 @pytest.fixture
 def state(tmp_path):
     places = Places({"Kenya": ["KE", None, None], "Iran": ["IR", None, None]}, {}, {"KE": [-1.3, 36.8]}, {"Yonhap": "KR"})
-    return worker.State(store=Store(tmp_path / "stats.db"), places=places, embedder=FakeEmbedder(),
+    return worker.State(store=Store(tmp_path / "heatmap.db"), places=places, embedder=FakeEmbedder(),
                         stress=ConstantModel(2.5), relevant=WordRelevance(), index=StoryIndex(),
                         public=tmp_path / "heatmap.json")
 
@@ -232,7 +232,7 @@ def test_a_trimmed_position_continues_from_the_oldest(state, caplog):
     state.store.set_last_id("5-0")
     state.store.commit()
     worker.tick(redis_with(entry(1)), state, NOW)
-    assert state.store.headline_count() == 1 and "Stats stream lost entries" in caplog.text
+    assert state.store.headline_count() == 1 and "Heatmap stream lost entries" in caplog.text
 
 
 def test_redis_outage_keeps_the_last_file(state):

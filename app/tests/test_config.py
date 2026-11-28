@@ -33,10 +33,10 @@ def test_compose_writes_no_second_default_for_a_setting():
             assert not (match and match.group(1) in fields), f"{service}: {entry} repeats a default of config.py"
 
 
-def test_the_stats_worker_reaches_only_redis_and_with_its_own_user():
+def test_the_heatmap_worker_reaches_only_redis_and_with_its_own_user():
     compose = yaml.safe_load(COMPOSE.read_text())
-    assert compose["services"]["stats"]["networks"] == ["stats"]
-    assert compose["networks"]["stats"]["internal"] is True
-    assert "stats" in compose["services"]["redis"]["networks"]
-    assert any("redis://stats:" in entry for entry in compose["services"]["stats"]["environment"])
-    assert "+xread" in compose["services"]["redis"]["command"] and "~stats:items" in compose["services"]["redis"]["command"]
+    assert compose["services"]["heatmap"]["networks"] == ["heatmap"]
+    assert compose["networks"]["heatmap"]["internal"] is True
+    assert "heatmap" in compose["services"]["redis"]["networks"]
+    assert any("redis://heatmap:" in entry for entry in compose["services"]["heatmap"]["environment"])
+    assert "+xread" in compose["services"]["redis"]["command"] and "~heatmap:items" in compose["services"]["redis"]["command"]

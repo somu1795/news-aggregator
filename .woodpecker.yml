@@ -33,10 +33,10 @@ steps:
       - pip install --no-cache-dir -r requirements.txt pytest
       - python -m pytest -q
 
-  - name: test-stats
+  - name: test-heatmap
     image: python:3.14.10-slim-trixie
     commands:
-      - cd stats
+      - cd heatmap
       - pip install --no-cache-dir -r requirements-dev.txt
       - python -m pytest -q
 
@@ -63,7 +63,7 @@ steps:
         ADMIN_API_KEY=${ADMIN_API_KEY}
         API_RATE_LIMIT=${API_RATE_LIMIT}
         UVICORN_WORKERS=${UVICORN_WORKERS}
-        STATS_REDIS_PASSWORD=unused-in-build
+        HEATMAP_REDIS_PASSWORD=unused-in-build
         REDIS_PASSWORD=unused-in-build
         EOF
         docker compose build

@@ -83,8 +83,8 @@ services:
       - MAX_PER_PUBLISHER
       - MAX_RELATED
       - REFRESH_INTERVAL_SECONDS
-      - STATS_STREAM_ENABLED
-      - STATS_STREAM_MAXLEN
+      - HEATMAP_STREAM_ENABLED
+      - HEATMAP_STREAM_MAXLEN
       - TOPIC_FEEDS_INTERVAL_SECONDS
     volumes:
       # The site's config folder (regions, topics, sources, name, prompts): edit it and
@@ -273,17 +273,17 @@ services:
 
   # The heatmap: reads the stream of fetched headlines, writes heatmap.json for Caddy.
   # Nothing depends on it; when it stops, the map says how old it is.
-  stats:
+  heatmap:
     init: true
     <<: *hardened
-    image: news-aggregator-stats
-    build: ./stats
+    image: news-aggregator-heatmap
+    build: ./heatmap
     environment:
-      - REDIS_URL=redis://stats:${STATS_REDIS_PASSWORD?You must set STATS_REDIS_PASSWORD in your .env file}@redis:6379
-    networks: [stats]  # Redis only: no internet, and no other service
+      - REDIS_URL=redis://heatmap:${HEATMAP_REDIS_PASSWORD?You must set HEATMAP_REDIS_PASSWORD in your .env file}@redis:6379
+    networks: [heatmap]  # Redis only: no internet, and no other service
     volumes:
-      - stats_data:/data  # Headlines, stories and red dots (SQLite), 30 days; rebuilt with backfill.py
-      - stats_public:/public  # heatmap.json
+      - heatmap_data:/data  # Headlines, stories and red dots (SQLite), 30 days; rebuilt with backfill.py
+      - heatmap_public:/public  # heatmap.json
     deploy:
       resources:
         limits:
@@ -313,7 +313,7 @@ services:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-      - stats_public:/srv/stats-data:ro  # heatmap.json; the heatmap page's files are in the image
+      - heatmap_public:/srv/heatmap-data:ro  # heatmap.json; the heatmap page's files are in the image
     # default: its published port and the Cloudflare Tunnel; backend: the app
     networks: [default, backend]
     depends_on:
@@ -360,9 +360,9 @@ services:
       - REDISCLI_AUTH=${REDIS_PASSWORD?You must set REDIS_PASSWORD in your .env file}  # For the healthcheck's redis-cli
     # Must start with redis-server: only then does the image's entrypoint switch to the redis user
     command: ["redis-server", "/usr/local/etc/redis/redis.conf", "--requirepass", "${REDIS_PASSWORD}",
-              # The stats worker's own user: it can only read its stream
-              "--user", "stats", "on", ">${STATS_REDIS_PASSWORD}", "~stats:items", "+xread", "+xinfo|stream", "+client|setinfo"]
-    networks: [backend, stats]
+              # The heatmap worker's own user: it can only read its stream
+              "--user", "heatmap", "on", ">${HEATMAP_REDIS_PASSWORD}", "~heatmap:items", "+xread", "+xinfo|stream", "+client|setinfo"]
+    networks: [backend, heatmap]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -381,7 +381,7 @@ networks:
   # The services that need no internet (app, tagger, Redis) and those that talk to them
   backend:
     internal: true
-  stats:
+  heatmap:
     internal: true
   # The browser's network: internal, so nothing on it reaches the internet directly
   browser:
@@ -393,8 +393,8 @@ volumes:
   archive_data:
   browser2_cache:
   tagger_data:
-  stats_data:
-  stats_public:
+  heatmap_data:
+  heatmap_public:
   redis_data:
   caddy_data:
   caddy_config:

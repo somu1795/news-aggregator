@@ -1,11 +1,11 @@
 """
-Every fetched headline, for the stats service (stats/): each new link is added
+Every fetched headline, for the heatmap service (heatmap/): each new link is added
 once to a capped Redis stream, whether or not any tab shows it, with its
-fingerprint from the tagger (POST /embed: the story model's, so the stats
+fingerprint from the tagger (POST /embed: the story model's, so the heatmap
 service needs no model of its own). A link the tagger can't fingerprint now (it
 is down or starting, or this refresh's time for the stream is up) is sent with
 a later refresh. A failure here is logged and never touches a refresh; the
-stats service drops repeats, so a restart here, which sends every link again,
+heatmap service drops repeats, so a restart here, which sends every link again,
 does no harm.
 """
 
@@ -22,7 +22,7 @@ from config import settings
 
 logger = structlog.get_logger(__name__)
 
-STREAM = "stats:items"
+STREAM = "heatmap:items"
 MAX_SENT_LINKS = 50_000  # Well over a cycle's links; a miss only sends one again, and the worker drops it
 EMBED_CHUNK = 100  # Links fingerprinted, then written, at a time: after a restart, a refresh sends those it has time for
 # The stream can't be evicted, so a feed's oversized fields stop here
@@ -48,7 +48,7 @@ async def _send(http_client: httpx.AsyncClient, redis_client: aioredis.Redis, re
     for start in range(0, len(new), EMBED_CHUNK):
         chunk = [(item["title"][:MAX_TITLE_CHARS], item["source"][:MAX_SOURCE_CHARS], item, label)
                  for item, label in new[start:start + EMBED_CHUNK]]
-        response = await http_client.post(f"{settings.TAGGER_URL}/embed", timeout=settings.STATS_STREAM_TIMEOUT_SECONDS,
+        response = await http_client.post(f"{settings.TAGGER_URL}/embed", timeout=settings.HEATMAP_STREAM_TIMEOUT_SECONDS,
                                           json={"items": [{"title": title, "source": source} for title, source, _, _ in chunk]})
         response.raise_for_status()
         pipe = redis_client.pipeline(transaction=False)
@@ -58,7 +58,7 @@ async def _send(http_client: httpx.AsyncClient, redis_client: aioredis.Redis, re
                 STREAM,
                 {"title": title, "link": item["link"], "source": source,
                  "published": "" if published is None else str(published), "label": label, "vector": vector},
-                maxlen=settings.STATS_STREAM_MAXLEN, approximate=True,
+                maxlen=settings.HEATMAP_STREAM_MAXLEN, approximate=True,
             )
         await pipe.execute()
         _sent.update(dict.fromkeys(item["link"] for _, _, item, _ in chunk))
@@ -68,9 +68,9 @@ async def _send(http_client: httpx.AsyncClient, redis_client: aioredis.Redis, re
 
 async def publish_new(http_client: httpx.AsyncClient, redis_client: aioredis.Redis, results_by_source: Dict[str, List[Dict]]) -> None:
     """Adds the links not yet sent to the stream, as many as there's time for. Never raises."""
-    if not settings.STATS_STREAM_ENABLED:
+    if not settings.HEATMAP_STREAM_ENABLED:
         return
     try:
-        await asyncio.wait_for(_send(http_client, redis_client, results_by_source), settings.STATS_STREAM_TIMEOUT_SECONDS)
+        await asyncio.wait_for(_send(http_client, redis_client, results_by_source), settings.HEATMAP_STREAM_TIMEOUT_SECONDS)
     except Exception as e:
-        logger.warning("Stats stream not written", error=str(e) or type(e).__name__)
+        logger.warning("Heatmap stream not written", error=str(e) or type(e).__name__)

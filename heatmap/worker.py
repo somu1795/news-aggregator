@@ -1,5 +1,5 @@
 """
-The stats service: reads the stream of fetched headlines (app/services/stats_stream.py),
+The heatmap service: reads the stream of fetched headlines (app/services/heatmap_stream.py),
 each with its fingerprint from the tagger (so it loads no model of its own; backfill.py does),
 scores and places each one, groups them into stories in its own SQLite file, and
 writes heatmap.json, which Caddy serves. Nothing calls it, and nothing waits for it:
@@ -29,9 +29,9 @@ from stories import StoryIndex
 if TYPE_CHECKING:  # Only backfill.py embeds titles here
     from embedder import Embedder
 
-logger = logging.getLogger("stats")
+logger = logging.getLogger("heatmap")
 
-STREAM = "stats:items"
+STREAM = "heatmap:items"
 BATCH = 2000
 LOOP_SECONDS = 60
 PUBLISH_SECONDS = 300
@@ -39,7 +39,7 @@ MAX_STRESS = 3.0
 MAX_DATE_AGE = 7 * DAY  # A headline dated before this isn't news now: it's seen, and not counted
 DROPPED_LABELS = {"sport", "culture", "tech", "science", "nature"}
 WEB_LINK = ("https://", "http://")  # Nothing else is ever kept
-MODEL_DIR = Path(os.environ.get("STATS_MODEL_DIR", "/models/multilingual-e5-small"))  # backfill.py's
+MODEL_DIR = Path(os.environ.get("HEATMAP_MODEL_DIR", "/models/multilingual-e5-small"))  # backfill.py's
 DIMENSIONS = 384
 
 
@@ -174,7 +174,7 @@ def read_entries(client: redis.Redis, last_id: str) -> List[Tuple[str, Dict[str,
         except redis.ResponseError:  # No stream yet
             first = None
         if first and _entry_key(first[0]) > _entry_key(last_id):
-            logger.warning("Stats stream lost entries while the worker was away", extra={"position": last_id})
+            logger.warning("Heatmap stream lost entries while the worker was away", extra={"position": last_id})
     found = client.xread({STREAM: last_id}, count=BATCH)
     return found[0][1] if found else []
 
@@ -215,10 +215,10 @@ def tick(client: redis.Redis, state: State, now: float) -> None:
 def build_state(embedder: Optional["Embedder"]) -> State:
     here = Path(__file__).parent
     state = State(
-        store=Store(Path(os.environ.get("STATS_DB", "/data/stats.db"))),
+        store=Store(Path(os.environ.get("HEATMAP_DB", "/data/heatmap.db"))),
         places=Places.load(here / "data"), embedder=embedder,
         stress=LinearModel.load(here / "model/stress.json"), relevant=LinearModel.load(here / "model/relevant.json"),
-        index=StoryIndex(), public=Path(os.environ.get("STATS_PUBLIC", "/public/heatmap.json")),
+        index=StoryIndex(), public=Path(os.environ.get("HEATMAP_PUBLIC", "/public/heatmap.json")),
     )
     state.store.load_index(state.index, time.time())
     return state
@@ -234,7 +234,7 @@ def main() -> None:
     state = build_state(None)
     client = connect(os.environ["REDIS_URL"])
     healthy = True
-    logger.info("Stats worker started")
+    logger.info("Heatmap worker started")
     while True:
         try:
             tick(client, state, time.time())
@@ -246,7 +246,7 @@ def main() -> None:
                 logger.warning("Redis unavailable, will retry: %s", e)
             healthy = False
         except Exception:
-            logger.exception("Stats pass failed")
+            logger.exception("Heatmap pass failed")
         time.sleep(LOOP_SECONDS)
 
 

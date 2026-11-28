@@ -20,7 +20,7 @@ from config import settings
 from keys import snapshot_key, subject_key, topic_check_key, topic_checks_pending_key
 import refresher
 from refresher import refresh_once, sync_stories, until_next_cycle, write_search_index
-from services import archive, archive_index, stats_stream
+from services import archive, archive_index, heatmap_stream
 
 CATALOG = Catalog(
     regions=[
@@ -316,19 +316,19 @@ async def test_the_refresher_writes_the_search_index_for_the_app(tmp_path, monke
 
 
 def embed_up():
-    """The tagger's /embed (for the stats stream): a fingerprint for every headline."""
+    """The tagger's /embed (for the heatmap stream): a fingerprint for every headline."""
     respx.post(f"{settings.TAGGER_URL}/embed").mock(side_effect=lambda request: httpx.Response(
         200, json={"vectors": ["AAAA"] * len(json.loads(request.content)["items"])}))
 
 
 @respx.mock
-async def test_every_fetched_item_reaches_the_stats_stream(mock_redis, poller, monkeypatch):
+async def test_every_fetched_item_reaches_the_heatmap_stream(mock_redis, poller, monkeypatch):
     monkeypatch.setattr(settings, "MAX_HEADLINES", 5)  # Far fewer than the feeds carry
-    stats_stream._sent.clear()
+    heatmap_stream._sent.clear()
     mock_feeds()
     embed_up()
     await refresh(mock_redis, poller)
-    links = {fields["link"] for _, fields in await mock_redis.xrange(stats_stream.STREAM)}
+    links = {fields["link"] for _, fields in await mock_redis.xrange(heatmap_stream.STREAM)}
     assert len(links) > len((await read_view(mock_redis, ALL_VIEW))["data"]) == 5
 
 
@@ -336,7 +336,7 @@ async def test_every_fetched_item_reaches_the_stats_stream(mock_redis, poller, m
 async def test_a_stream_failure_leaves_the_refresh_alone(mock_redis, poller, monkeypatch):
     def broken():
         raise RuntimeError("no catalog")
-    monkeypatch.setattr(stats_stream, "get_catalog", broken)
+    monkeypatch.setattr(heatmap_stream, "get_catalog", broken)
     mock_feeds()
     assert await refresh(mock_redis, poller) == 3
 
@@ -347,13 +347,13 @@ async def raising_topic_views(*args):
 
 @respx.mock
 async def test_topic_feeds_reach_the_stream_when_the_topic_phase_fails(mock_redis, poller, monkeypatch):
-    stats_stream._sent.clear()
+    heatmap_stream._sent.clear()
     monkeypatch.setattr(refresher, "get_topic_views", raising_topic_views)
     poller.topic_feeds["results"] = {"Feed": [{"title": "T", "link": "https://t.example/1", "source": "S", "published": 1.0}]}
     embed_up()
     async with httpx.AsyncClient() as http_client:
         assert await refresher.refresh_topics(http_client, mock_redis, poller, {}) == 0
-    assert await mock_redis.xlen(stats_stream.STREAM) == 1
+    assert await mock_redis.xlen(heatmap_stream.STREAM) == 1
 
 
 async def test_the_search_index_is_rebuilt_only_every_so_often(tmp_path, monkeypatch):

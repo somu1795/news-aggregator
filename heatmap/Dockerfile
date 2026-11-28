@@ -17,7 +17,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 RUN addgroup --system --gid 1001 app && adduser --system --uid 1001 --gid 1001 app && \
     mkdir /data /public && chown app:app /data /public
-WORKDIR /stats
+WORKDIR /heatmap
 COPY --chown=app:app worker.py backfill.py store.py stories.py scoring.py places.py models.py embedder.py ./
 COPY --chown=app:app data/places.json data/homes.json ./data/
 COPY --chown=app:app model ./model

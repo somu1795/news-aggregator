@@ -1,5 +1,5 @@
 """
-Tests for the stream of fetched headlines the stats service reads: new links
+Tests for the stream of fetched headlines the heatmap service reads: new links
 only, each with its fingerprint from the tagger, never the feed's text, and never
 a way to hold up or break a refresh.
 """
@@ -15,8 +15,8 @@ import respx
 import yaml
 
 from config import settings
-from services import stats_stream
-from services.stats_stream import STREAM, publish_new
+from services import heatmap_stream
+from services.heatmap_stream import STREAM, publish_new
 
 
 def item(link="https://example.com/a", title="A headline", source="Publisher", published=1793500000.0):
@@ -41,14 +41,14 @@ async def publish(redis_client, results_by_source):
 
 @pytest.fixture(autouse=True)
 def fresh_state(monkeypatch):
-    stats_stream._sent.clear()
+    heatmap_stream._sent.clear()
     catalog = SimpleNamespace(
         regions=[SimpleNamespace(sources=[SimpleNamespace(name="Feed", label="other")],
                                  topic_sources=[SimpleNamespace(name="Sport Feed", label="sport")])],
         extras=[SimpleNamespace(name="Extra", label=None)],
         topic_extras=[],
     )
-    monkeypatch.setattr(stats_stream, "get_catalog", lambda: catalog)
+    monkeypatch.setattr(heatmap_stream, "get_catalog", lambda: catalog)
 
 
 async def entries(redis_client):
@@ -88,7 +88,7 @@ async def test_a_missing_date_sends_an_empty_one(mock_redis):
 
 
 async def test_stream_is_capped(mock_redis, monkeypatch):
-    monkeypatch.setattr(settings, "STATS_STREAM_MAXLEN", 3)
+    monkeypatch.setattr(settings, "HEATMAP_STREAM_MAXLEN", 3)
     calls = []
     real = mock_redis.pipeline
 
@@ -109,7 +109,7 @@ async def test_stream_is_capped(mock_redis, monkeypatch):
 
 
 async def test_disabled_sends_nothing(mock_redis, monkeypatch):
-    monkeypatch.setattr(settings, "STATS_STREAM_ENABLED", False)
+    monkeypatch.setattr(settings, "HEATMAP_STREAM_ENABLED", False)
     await publish(mock_redis, {"Feed": [item()]})
     assert await mock_redis.xlen(STREAM) == 0
 
@@ -143,24 +143,24 @@ class HangingRedis:
 
 
 async def test_slow_redis_times_out(monkeypatch):
-    monkeypatch.setattr(settings, "STATS_STREAM_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(settings, "HEATMAP_STREAM_TIMEOUT_SECONDS", 0.01)
     await asyncio.wait_for(publish(HangingRedis(), {"Feed": [item()]}), 1)
 
 
 async def test_sent_links_stay_bounded(mock_redis, monkeypatch):
-    monkeypatch.setattr(stats_stream, "MAX_SENT_LINKS", 2)
+    monkeypatch.setattr(heatmap_stream, "MAX_SENT_LINKS", 2)
     await publish(mock_redis, {"Feed": [item(f"https://a.example/{i}") for i in range(5)]})
-    assert len(stats_stream._sent) == 2
+    assert len(heatmap_stream._sent) == 2
 
 
 async def test_long_titles_are_cut(mock_redis):
     await publish(mock_redis, {"Feed": [item(title="x" * 5000)]})
-    assert len((await entries(mock_redis))[0]["title"]) == stats_stream.MAX_TITLE_CHARS
+    assert len((await entries(mock_redis))[0]["title"]) == heatmap_stream.MAX_TITLE_CHARS
 
 
 async def test_long_publisher_names_are_cut(mock_redis):
     await publish(mock_redis, {"Feed": [item(source="x" * 5000)]})
-    assert len((await entries(mock_redis))[0]["source"]) == stats_stream.MAX_SOURCE_CHARS
+    assert len((await entries(mock_redis))[0]["source"]) == heatmap_stream.MAX_SOURCE_CHARS
 
 
 async def test_oversized_links_are_not_sent(mock_redis):
@@ -170,11 +170,11 @@ async def test_oversized_links_are_not_sent(mock_redis):
 
 def test_the_off_switch_reaches_the_refresher():
     compose = yaml.safe_load((Path(__file__).parents[2] / "docker-compose.yml").read_text())
-    assert "STATS_STREAM_ENABLED" in compose["services"]["refresher"]["environment"]
+    assert "HEATMAP_STREAM_ENABLED" in compose["services"]["refresher"]["environment"]
 
 
 async def test_entries_match_the_sample_the_worker_is_tested_with(mock_redis):
-    sample = json.loads((Path(__file__).parents[2] / "stats/data/stream_entry.json").read_text())
+    sample = json.loads((Path(__file__).parents[2] / "heatmap/data/stream_entry.json").read_text())
     await publish(mock_redis, {"Feed": [item()]})
     assert STREAM == sample["stream"] and set((await entries(mock_redis))[0]) == set(sample["fields"])
 
@@ -194,14 +194,14 @@ async def test_links_wait_while_the_tagger_is_down(mock_redis, tagger):
 
 
 async def test_many_new_links_go_in_chunks(mock_redis, tagger, monkeypatch):
-    monkeypatch.setattr(stats_stream, "EMBED_CHUNK", 2)
+    monkeypatch.setattr(heatmap_stream, "EMBED_CHUNK", 2)
     await publish(mock_redis, {"Feed": [item(f"https://a.example/{i}") for i in range(5)]})
     assert tagger.call_count == 3 and await mock_redis.xlen(STREAM) == 5
 
 
 async def test_chunks_written_before_the_time_runs_out_stay_sent(mock_redis, tagger, monkeypatch):
-    monkeypatch.setattr(stats_stream, "EMBED_CHUNK", 1)
-    monkeypatch.setattr(settings, "STATS_STREAM_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(heatmap_stream, "EMBED_CHUNK", 1)
+    monkeypatch.setattr(settings, "HEATMAP_STREAM_TIMEOUT_SECONDS", 0.5)
     asked = []
     async def slow_second(request):
         asked.append(request)
@@ -211,11 +211,11 @@ async def test_chunks_written_before_the_time_runs_out_stay_sent(mock_redis, tag
     tagger.side_effect = slow_second
     await publish(mock_redis, {"Feed": [item("https://a.example/1"), item("https://a.example/2")]})
     assert [e["link"] for e in await entries(mock_redis)] == ["https://a.example/1"]
-    assert list(stats_stream._sent) == ["https://a.example/1"]  # The other goes next time
+    assert list(heatmap_stream._sent) == ["https://a.example/1"]  # The other goes next time
 
 
 def test_a_chunk_of_new_headlines_is_fingerprinted_well_within_the_time():
     # The tagger embeds 64-84 new headlines a second (one story model compile, at summaries' length; measured
     # Nov 25, 2026). A chunk that can't finish in time would be asked again every refresh, and nothing would
     # reach the stream.
-    assert stats_stream.EMBED_CHUNK / 64 <= settings.STATS_STREAM_TIMEOUT_SECONDS / 2
+    assert heatmap_stream.EMBED_CHUNK / 64 <= settings.HEATMAP_STREAM_TIMEOUT_SECONDS / 2

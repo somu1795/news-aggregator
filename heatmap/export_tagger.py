@@ -2,7 +2,7 @@
 The tagger's stored headlines with their embeddings, as JSON lines, for backfill.py and
 train.py. Run inside the tagger, from the repo's root; it only reads:
 
-    docker compose exec -T tagger python3 - < stats/export_tagger.py > export.jsonl
+    docker compose exec -T tagger python3 - < heatmap/export_tagger.py > export.jsonl
 """
 
 import base64

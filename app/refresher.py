@@ -11,7 +11,7 @@ summary when the summarizer (summarizer.py) has made one. Every published
 item is also kept in the archive (services/archive.py), when ARCHIVE_PATH is set,
 with its story, which the refresher keeps up to date there (sync_stories), and the
 archive's search index is written for the app after each cycle (write_search_index).
-Every fetched headline is copied to a stream for the stats service (services/stats_stream.py).
+Every fetched headline is copied to a stream for the heatmap service (services/heatmap_stream.py).
 
 If a refresh fails, or a view comes back empty, that view's previous snapshot
 is left in place: users keep getting slightly older headlines instead of errors.
@@ -37,7 +37,7 @@ from services import archive_index
 from services.archive import apply_story_moves, archive, last_story_move, set_stories, without_story
 from services.feeds.poller import FeedPoller
 from services.links import google_news
-from services.stats_stream import publish_new
+from services.heatmap_stream import publish_new
 from services.views.main_views import get_fresh_views
 from services.views.top_turnover import turn_over
 from services.views.topic_views import get_topic_views
