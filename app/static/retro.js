@@ -751,7 +751,9 @@
 
         var meta = document.createElement("div");
         meta.className = "meta";
-        meta.appendChild(highlighted(item.source, words));
+        var source = document.createElement("bdi");  // A right-to-left name kept apart from the age after it
+        source.appendChild(highlighted(item.source, words));
+        meta.appendChild(source);
         meta.appendChild(document.createTextNode(" · " + ago(item.published)));
         if (item.where) {  // A search result: the tabs it's in
             var where = document.createElement("span");
@@ -936,7 +938,7 @@
             ctx.restore();
         }
         lines(title, pad, pad, TITLE);
-        text(item.source + " \u00b7 " + ago(item.published), pad, pad + title.length * TITLE + META / 2, 13, muted);
+        text("\u2068" + item.source + "\u2069 \u00b7 " + ago(item.published), pad, pad + title.length * TITLE + META / 2, 13, muted);
         ctx.fillStyle = muted;
         ctx.fillRect(pad, summaryTop, 1, summary.length * SUMMARY + NOTE);  // The summary's rule, as on the page
         lines(summary, pad + summaryX, summaryTop, SUMMARY);

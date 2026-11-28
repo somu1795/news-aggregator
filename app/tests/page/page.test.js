@@ -160,11 +160,29 @@ test("snap saves the headline and its summary as an image, without the page's bu
     await page.click(button);
     assert.equal(seen.download, "news-felix-gallardo-dies-at-80.png");
     const drawn = seen.drawn.join(" ");
-    for (const part of ["Félix Gallardo dies at 80", "(pub.example)", "Latin Times · 30m ago", "long illness.",
+    for (const part of ["Félix Gallardo dies at 80", "(pub.example)", "\u2068Latin Times\u2069 · 30m ago", "long illness.",
                         "machine summary · may contain errors", "news.txt | news.freestuffsthat.work"]) {
         assert.ok(drawn.includes(part), part + " in: " + drawn);
     }
     assert.ok(!/snap|hide summary|discuss/.test(drawn), drawn);
+});
+
+// A right-to-left source name (Arabic, Hebrew) kept to itself: otherwise "· 22h ago" after it is drawn as "22 · <name> h ago"
+const ARABIC = "شبكة تواصل الإخبارية";
+const RTL_SOURCE = { [ALL + "/" + EVERYTHING]: [item("Ford unveils a hypercar", 30, { source: ARABIC, summary: "A new car." })] };
+
+test("a right-to-left source name is isolated from the age after it", async () => {
+    const page = await open(RTL_SOURCE);
+    const source = page.window.document.querySelector("#list .meta bdi");
+    assert.equal(source && source.textContent, ARABIC);
+    assert.match(source.nextSibling.textContent, /^ · 30m ago/);
+});
+
+test("a right-to-left source name is isolated in a snap too", async () => {
+    const seen = {};
+    const page = await open(RTL_SOURCE, { stored: { retroSiteIcons: "off" }, setup: (w) => snapStandIns(w, seen) });
+    await page.click(await openSummary(page));
+    assert.ok(seen.drawn.includes("\u2068" + ARABIC + "\u2069 · 30m ago"), seen.drawn.join(" | "));
 });
 
 // A clipboard that records what is copied to it (jsdom has none)
