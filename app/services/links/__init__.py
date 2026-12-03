@@ -11,7 +11,8 @@ import httpx
 import redis.asyncio as aioredis
 import structlog
 
-from services.links.google_news import resolve_link
+from config import settings
+from services.links.google_news import RESOLVED_URL_PREFIX, _is_unresolved, resolve_link
 
 logger = structlog.get_logger(__name__)
 
@@ -20,9 +21,32 @@ logger = structlog.get_logger(__name__)
 _RESOLVE_SEMAPHORE = asyncio.Semaphore(10)
 
 
+async def _within_budget(redis_client: aioredis.Redis, headlines: List[Dict]) -> List[str]:
+    """
+    The distinct links to resolve now: every link but Google's not yet resolved beyond
+    LINK_RESOLVE_BUDGET of them, the newest first. Those stay Google's until a later refresh.
+    """
+    links = sorted({h["link"] for h in headlines})
+    google = [link for link in links if _is_unresolved(link)]
+    try:
+        cached = await redis_client.mget([f"{RESOLVED_URL_PREFIX}{link}" for link in google]) if google else []
+    except Exception as e:
+        logger.debug("URL cache lookup failed (non-critical)", error=str(e))
+        cached = [None] * len(google)
+    new = [link for link, hit in zip(google, cached) if not hit]
+    if len(new) <= settings.LINK_RESOLVE_BUDGET:
+        return links
+    newest = {}
+    for h in headlines:
+        newest[h["link"]] = max(newest.get(h["link"], 0), h.get("published") or 0)
+    later = set(sorted(new, key=lambda link: newest[link], reverse=True)[settings.LINK_RESOLVE_BUDGET:])
+    logger.info("Google links left for a later refresh", count=len(later))
+    return [link for link in links if link not in later]
+
+
 async def resolve_links(client: httpx.AsyncClient, redis_client: aioredis.Redis, headlines: List[Dict]) -> None:
     """Resolves each distinct link once and updates every headline that uses it."""
-    links = sorted({h["link"] for h in headlines})
+    links = await _within_budget(redis_client, headlines)
 
     async def resolve(link: str) -> str:
         async with _RESOLVE_SEMAPHORE:

@@ -173,3 +173,32 @@ async def test_requests_to_google_are_spaced_out(mock_redis, monkeypatch):
 
     assert [h["link"] for h in headlines] == [f"{PUBLISHER_URL}/CBMi{i}" for i in range(4)]
     assert len(started) == 4 and all(b - a >= 0.045 for a, b in zip(started, started[1:])), started
+
+
+@respx.mock
+async def test_new_google_links_beyond_the_budget_wait_for_a_later_refresh_newest_first(mock_redis, monkeypatch):
+    from services.links import resolve_links
+    monkeypatch.setattr("services.links.settings.LINK_RESOLVE_BUDGET", 2)
+    respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(
+        side_effect=lambda request: httpx.Response(302, headers={"Location": f"{PUBLISHER_URL}/{request.url.path.rsplit('/', 1)[-1]}"}))
+    respx.get(url__regex=rf"{PUBLISHER_URL}/.*").mock(return_value=httpx.Response(200))
+    google = [f"https://news.google.com/rss/articles/CBMi{i}" for i in range(5)]
+    await mock_redis.set(f"{RESOLVED_URL_PREFIX}{google[0]}", f"{PUBLISHER_URL}/cached")  # Resolved before: costs Google nothing
+    headlines = [{"link": link, "published": i} for i, link in enumerate(google)] + [{"link": PUBLISHER_URL, "published": 9}]
+
+    async with httpx.AsyncClient() as client:
+        with capture_logs() as logs:
+            await resolve_links(client, mock_redis, headlines)
+
+    assert [h["link"] for h in headlines] == [f"{PUBLISHER_URL}/cached", google[1], google[2],
+                                              f"{PUBLISHER_URL}/CBMi3", f"{PUBLISHER_URL}/CBMi4", PUBLISHER_URL]
+    assert any(e["event"] == "Google links left for a later refresh" and e["count"] == 2 for e in logs), logs
+
+
+def test_a_full_budget_of_google_links_fits_the_topic_phase():
+    from config import Settings
+    defaults = Settings.model_fields
+    gap, budget = defaults["LINK_RESOLVE_GAP_SECONDS"].default, defaults["LINK_RESOLVE_BUDGET"].default
+    assert gap >= 1.0  # Faster bursts got Google's 429s, which then repeated every time a pause ended (Dec 2026)
+    # At most 4 requests a link (custom resolver and fallback), each a gap apart, inside the topic phase's cap
+    assert budget * 4 * gap < defaults["TOPIC_REFRESH_TIMEOUT_SECONDS"].default

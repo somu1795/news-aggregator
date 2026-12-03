@@ -93,7 +93,8 @@ async def refresh(redis, poller):
 
 
 @respx.mock
-async def test_refresh_publishes_every_view(mock_redis, poller):
+async def test_refresh_publishes_every_view(mock_redis, poller, monkeypatch):
+    monkeypatch.setattr("services.links.settings.LINK_RESOLVE_BUDGET", 100)  # 60 new Google links at once (the budget: test_link_resolver)
     mock_feeds()
 
     assert await refresh(mock_redis, poller) == 3  # all, asia, europe
