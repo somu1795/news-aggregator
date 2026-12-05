@@ -12,6 +12,7 @@ import email.utils
 import json
 import random
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
@@ -219,9 +220,9 @@ class FeedPoller(HostLimits):
         self.redis = redis_client
         self.feeds: Dict[str, _FeedState] = {}  # By feed URL
         self.dirty: set = set()  # Feeds asked since their state was last saved
-        # Last fetch of the topic feeds: {"at": monotonic time, "results": {source name: headlines},
-        # "missed": names of those it left out for a paused host}
-        self.topic_feeds: Dict = {"at": float("-inf"), "results": {}, "missed": set()}
+        # The topic feeds' batch: {"at": when it began (monotonic time), "done": its slices asked,
+        # "results": {source name: headlines}, "missed": names of those it left out for a paused host}
+        self.topic_feeds: Dict = {"at": float("-inf"), "done": 0, "results": {}, "missed": set()}
 
     async def fetch(self, client: httpx.AsyncClient, source_name: str, url: str) -> List[Dict]:
         """
@@ -416,6 +417,8 @@ class FeedPoller(HostLimits):
             batch = await redis_client.get(TOPIC_BATCH_KEY)
             if batch:
                 self.topic_feeds["at"] = mono + float(batch) - now
+                # The slices asked before this run's first cycle (when the last run had one due); the first, when the batch began
+                self.topic_feeds["done"] = max(1, self._slices_due(now - float(batch) - settings.REFRESH_INTERVAL_SECONDS))
             if self.feeds:
                 logger.info("Feed states restored", feeds=len(self.feeds))
         except (aioredis.RedisError, ValueError, KeyError, TypeError) as e:
@@ -423,28 +426,50 @@ class FeedPoller(HostLimits):
 
     async def fetch_topic_feeds(self, client: httpx.AsyncClient, catalog: Catalog) -> Dict[str, List[Dict]]:
         """
-        Topic feeds change slowly and are many, so they're fetched every TOPIC_FEEDS_INTERVAL_SECONDS.
+        Topic feeds change slowly and are many, so each is fetched once a batch, every
+        TOPIC_FEEDS_INTERVAL_SECONDS, and reused in between. A batch is asked a slice a cycle, a host's
+        feeds dealt out over its cycles (_topic_slices): asked at once, ~35 Google sections a second
+        apart drew Google's 429 at nearly every batch (Dec 5, 2026).
         One a batch left out because its host was paused, with no headlines to reuse (after a
         restart), is asked again every cycle until its host answers, not only at the next batch:
         otherwise a batch that falls in a Google pause leaves the topic tabs without Google's.
         """
-        if time.monotonic() - self.topic_feeds["at"] >= settings.TOPIC_FEEDS_INTERVAL_SECONDS:
-            results = await self.fetch_all(client, catalog.topic_feeds)
-            if any(results.values()):  # Otherwise keep the previous fetch and retry next cycle
-                self.topic_feeds.update(at=time.monotonic(), results=results,
-                                        missed=self._missed(catalog.topic_feeds, results))
-                if self.redis:
-                    try:
-                        await self.redis.set(TOPIC_BATCH_KEY, str(time.time()), ex=settings.FEED_STATE_TTL_SECONDS)
-                    except aioredis.RedisError as e:
-                        logger.warning("Topic batch time not saved", error=str(e))
-        elif not self.topic_feeds["results"]:  # Restarted between batches: the feeds' restored headlines
-            self.topic_feeds["results"] = {s.name: self.feeds[s.url].items if s.url in self.feeds else [] for s in catalog.topic_feeds}
-        elif self.topic_feeds["missed"]:
-            sources = [s for s in catalog.topic_feeds if s.name in self.topic_feeds["missed"]]
+        batch = self.topic_feeds
+        if time.monotonic() - batch["at"] >= settings.TOPIC_FEEDS_INTERVAL_SECONDS:
+            batch.update(at=time.monotonic(), done=0)
+            if self.redis:
+                try:
+                    await self.redis.set(TOPIC_BATCH_KEY, str(time.time()), ex=settings.FEED_STATE_TTL_SECONDS)
+                except aioredis.RedisError as e:
+                    logger.warning("Topic batch time not saved", error=str(e))
+        due = self._slices_due(time.monotonic() - batch["at"])
+        slices = self._topic_slices(catalog)
+        sources = [s for s in catalog.topic_feeds if batch["done"] <= slices[s.name] < due or s.name in batch["missed"]]
+        batch["done"] = max(batch["done"], due)
+        if sources:
             results = await self.fetch_all(client, sources)
-            self.topic_feeds.update(results=self.topic_feeds["results"] | results, missed=self._missed(sources, results))
-        return self.topic_feeds["results"]
+            batch["missed"] = batch["missed"] - {s.name for s in sources} | self._missed(sources, results)
+        batch["results"] = {s.name: self.feeds[s.url].items if s.url in self.feeds else [] for s in catalog.topic_feeds}
+        return batch["results"]
+
+    @staticmethod
+    def _slice_count() -> int:
+        return max(1, settings.TOPIC_FEEDS_INTERVAL_SECONDS // settings.REFRESH_INTERVAL_SECONDS)
+
+    def _slices_due(self, elapsed: float) -> int:
+        """How many of a batch's slices are due this long after it began (a quarter cycle early, as in _schedule)."""
+        cycle = settings.REFRESH_INTERVAL_SECONDS
+        return min(self._slice_count(), int((elapsed + cycle / 4) // cycle) + 1)
+
+    def _topic_slices(self, catalog: Catalog) -> Dict[str, int]:
+        """Each topic feed's slice of the batch: a host's feeds take turns over the slices."""
+        count, of_host = self._slice_count(), Counter()
+        slices = {}
+        for source in catalog.topic_feeds:
+            host = urlparse(source.url).hostname or ""
+            slices[source.name] = of_host[host] % count
+            of_host[host] += 1
+        return slices
 
     def _missed(self, sources: List[NewsSource | TopicSource], results: Dict[str, List[Dict]]) -> set:
         """The feeds that came back empty because their host is paused."""

@@ -326,6 +326,46 @@ async def test_topic_feeds_skipped_for_a_pause_are_fetched_once_it_ends(poller, 
     assert paused.call_count == 2
 
 
+# The whole batch at once (~35 Google sections a second apart, every 30 min) drew Google's 429 at nearly
+# every batch (Dec 5, 2026): each cycle asks a slice, a host's feeds spread over the batch's cycles
+@respx.mock
+async def test_topic_feeds_are_asked_a_slice_a_cycle_each_hosts_spread_over_the_batch(poller, monkeypatch):
+    slices = settings.TOPIC_FEEDS_INTERVAL_SECONDS // settings.REFRESH_INTERVAL_SECONDS
+    google = [SimpleNamespace(name=f"Google {i}", url=f"https://news.google.com/rss/{i}") for i in range(2 * slices)]
+    catalog = SimpleNamespace(topic_feeds=google)
+    route = respx.get(url__startswith="https://news.google.com/").mock(return_value=httpx.Response(200, content=rss("g")))
+    asked = []
+    async with httpx.AsyncClient() as client:
+        for cycle in range(slices + 1):
+            before = route.call_count
+            results = await poller.fetch_topic_feeds(client, catalog)
+            asked.append(route.call_count - before)
+            advance(monkeypatch, settings.REFRESH_INTERVAL_SECONDS)
+    assert asked == [2] * (slices + 1)  # The last: the next batch's first slice
+    assert len({str(call.request.url) for call in route.calls}) == 2 * slices  # Each asked once a batch
+    assert set(results) == {s.name for s in google} and all(results.values())
+
+
+@respx.mock
+async def test_a_restart_mid_batch_asks_only_the_slices_still_to_come(mock_redis, monkeypatch):
+    slices = settings.TOPIC_FEEDS_INTERVAL_SECONDS // settings.REFRESH_INTERVAL_SECONDS
+    google = [SimpleNamespace(name=f"Google {i}", url=f"https://news.google.com/rss/{i}") for i in range(slices)]
+    catalog = SimpleNamespace(topic_feeds=google)
+    route = respx.get(url__startswith="https://news.google.com/").mock(return_value=httpx.Response(200, content=rss("g")))
+    clock = {"monotonic": time.monotonic(), "time": time.time()}
+    monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=lambda: clock["monotonic"], time=lambda: clock["time"]))
+    async with httpx.AsyncClient() as client:
+        before = FeedPoller(mock_redis)
+        for _ in range(2):
+            await before.fetch_topic_feeds(client, catalog)
+            clock["monotonic"] += settings.REFRESH_INTERVAL_SECONDS  # The restart's wall clock moves too
+            clock["time"] += settings.REFRESH_INTERVAL_SECONDS
+        restarted = FeedPoller(mock_redis)
+        await restarted.restore(mock_redis)
+        await restarted.fetch_topic_feeds(client, catalog)  # The third slice, not the first two again
+    assert [str(call.request.url) for call in route.calls] == [s.url for s in google[:3]]
+
+
 @respx.mock
 async def test_a_topic_feed_that_answered_with_an_error_waits_for_the_next_batch(poller, monkeypatch):
     gone = respx.get("https://paused.example/rss").mock(return_value=httpx.Response(404))
