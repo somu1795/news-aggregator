@@ -100,9 +100,6 @@ regions:
     - name: Google News India Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-IN&gl=IN&ceid=IN:en
       label: tech
-    - name: Google News India Science
-      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-IN&gl=IN&ceid=IN:en
-      label: science
     - name: Google News India Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-IN&gl=IN&ceid=IN:en
       label: sport
@@ -112,9 +109,6 @@ regions:
     - name: Google News Singapore Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-SG&gl=SG&ceid=SG:en
       label: tech
-    - name: Google News Singapore Science
-      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-SG&gl=SG&ceid=SG:en
-      label: science
     - name: Google News Singapore Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-SG&gl=SG&ceid=SG:en
       label: sport
@@ -199,9 +193,6 @@ regions:
     - name: Google News UK Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-GB&gl=GB&ceid=GB:en
       label: tech
-    - name: Google News UK Science
-      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-GB&gl=GB&ceid=GB:en
-      label: science
     - name: Google News UK Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-GB&gl=GB&ceid=GB:en
       label: sport
@@ -269,9 +260,6 @@ regions:
     - name: Google News US Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-US&gl=US&ceid=US:en
       label: tech
-    - name: Google News US Science
-      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-US&gl=US&ceid=US:en
-      label: science
     - name: Google News US Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-US&gl=US&ceid=US:en
       label: sport
@@ -281,9 +269,6 @@ regions:
     - name: Google News Canada Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-CA&gl=CA&ceid=CA:en
       label: tech
-    - name: Google News Canada Science
-      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-CA&gl=CA&ceid=CA:en
-      label: science
     - name: Google News Canada Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-CA&gl=CA&ceid=CA:en
       label: sport
@@ -346,9 +331,6 @@ regions:
     - name: Google News Nigeria Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-NG&gl=NG&ceid=NG:en
       label: tech
-    - name: Google News Nigeria Science
-      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-NG&gl=NG&ceid=NG:en
-      label: science
     - name: Google News Nigeria Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-NG&gl=NG&ceid=NG:en
       label: sport
@@ -358,9 +340,6 @@ regions:
     - name: Google News South Africa Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-ZA&gl=ZA&ceid=ZA:en
       label: tech
-    - name: Google News South Africa Science
-      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-ZA&gl=ZA&ceid=ZA:en
-      label: science
     - name: Google News South Africa Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-ZA&gl=ZA&ceid=ZA:en
       label: sport
@@ -370,9 +349,6 @@ regions:
     - name: Google News Kenya Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-KE&gl=KE&ceid=KE:en
       label: tech
-    - name: Google News Kenya Science
-      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-KE&gl=KE&ceid=KE:en
-      label: science
     - name: Google News Kenya Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-KE&gl=KE&ceid=KE:en
       label: sport
@@ -431,9 +407,6 @@ regions:
     - name: Google News Australia Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-AU&gl=AU&ceid=AU:en
       label: tech
-    - name: Google News Australia Science
-      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-AU&gl=AU&ceid=AU:en
-      label: science
     - name: Google News Australia Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-AU&gl=AU&ceid=AU:en
       label: sport
@@ -443,9 +416,6 @@ regions:
     - name: Google News New Zealand Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-NZ&gl=NZ&ceid=NZ:en
       label: tech
-    - name: Google News New Zealand Science
-      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-NZ&gl=NZ&ceid=NZ:en
-      label: science
     - name: Google News New Zealand Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-NZ&gl=NZ&ceid=NZ:en
       label: sport
@@ -517,6 +487,29 @@ topic_extras:
   label: science
 - name: Quanta Magazine
   url: https://www.quantamagazine.org/feed/
+  label: science
+# Added Dec 2026: science straight from the publishers that made up most of Google's science sections,
+# which replace them (each of their links cost a request to Google). Google News Science (extras) stays for the rest.
+- name: Nature
+  url: https://www.nature.com/nature.rss  # Its research papers are left out (services/feeds/unwanted.py)
+  label: science
+- name: Science | AAAS
+  url: https://www.science.org/rss/news_current.xml
+  label: science
+- name: Science Daily
+  url: https://www.sciencedaily.com/rss/top/science.xml
+  label: science
+- name: ScienceAlert
+  url: https://www.sciencealert.com/feed
+  label: science
+- name: Live Science
+  url: https://www.livescience.com/feeds/all
+  label: science
+- name: New Scientist
+  url: https://www.newscientist.com/feed/home/
+  label: science
+- name: Sci.News
+  url: https://www.sci.news/feed
   label: science
 - name: Aeon
   url: https://aeon.co/feed.rss

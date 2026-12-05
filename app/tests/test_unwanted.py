@@ -1,5 +1,5 @@
 """Headlines that aren't news to read (services/feeds/unwanted.py): video and podcast pages, horoscopes, puzzle
-answers, lottery numbers. Examples from the feeds of Nov 13-20, 2026."""
+answers, lottery numbers, Nature's research papers. Examples from the feeds of Nov 13-20, 2026."""
 
 import pytest
 
@@ -27,6 +27,9 @@ from services.feeds.unwanted import drop_unwanted, unwanted
     # Lottery numbers
     ("Lotto results: Five players have won Lotto First Division tonight", "https://www.nzherald.co.nz/nz/lotto-results-five-players"),
     ("Powerball winning numbers for Saturday, November 15", "https://pub.example/4"),
+    # Research papers and their corrections, which Nature's feed mixes in with its news (Dec 2026)
+    ("Delayed electron–hole recombination in a pseudo-direct semiconductor", "https://www.nature.com/articles/s41586-026-11503-6"),
+    ("Author Correction: Delayed electron–hole recombination in a pseudo-direct semiconductor", "https://www.nature.com/articles/s41586-026-11504-5"),
 ])
 def test_not_news_to_read(title, link):
     assert unwanted(title, link)
@@ -47,6 +50,8 @@ def test_not_news_to_read(title, link):
     # Lottery news
     ("Toronto Tempo win WNBA draft lottery, earn No. 1 pick", "https://www.nbcsports.com/wnba/news/toronto-tempo-win-wnba-draft-lottery"),
     ("Husband guessed $61 - Dunedin woman’s Lotto prize was a lot bigger than that", "https://www.odt.co.nz/news/dunedin/husband-guessed"),
+    # Nature's news
+    ("A rare runaway pulsar hurtles away from home", "https://www.nature.com/articles/d41586-026-03915-1"),
 ])
 def test_news(title, link):
     assert not unwanted(title, link)

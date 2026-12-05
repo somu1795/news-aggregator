@@ -4,6 +4,9 @@ nothing to summarize: TSN's video pages read as a list of clip lengths), horosco
 lottery numbers. Measured on the feeds of Nov 13-20, 2026: 358 video pages (Al Jazeera's 212), 170 horoscopes,
 84 puzzle answers, about 25 lottery results and 60 podcast episodes, of 43,049 headlines. Articles about videos,
 podcasts, puzzles or the lottery, and ones with a clip in them ("Watch: ..."), stay.
+
+Also Nature's research papers, which its feed mixes in with its news (Dec 2026: 33 of 75 items): jargon
+titles for readers in the field. Its news is at nature.com/articles/d..., its journals' papers at /articles/s....
 """
 
 import re
@@ -19,11 +22,15 @@ DAILY = re.compile(r"\b(today|nyt|puzzle|no\.|jan|feb|mar|apr|may|jun|jul|aug|se
                    r"june|july|august|september|october|november|december)\b|#\s?\d+", re.IGNORECASE)
 LOTTERY = re.compile(r"\b(lotto|powerball|mega millions|euromillions|lottery)\b", re.IGNORECASE)
 DRAW = re.compile(r"\b(results?|winning numbers|numbers)\b", re.IGNORECASE)
+RESEARCH_PAPER = re.compile(r"^/articles/s\d")  # On nature.com
 
 
 def unwanted(title: str, link: str) -> bool:
     """Whether a headline isn't news to read (see above)."""
-    if LISTEN_OR_WATCH & {part.lower() for part in urlparse(link).path.split("/")}:
+    url = urlparse(link)
+    if LISTEN_OR_WATCH & {part.lower() for part in url.path.split("/")}:
+        return True
+    if (url.hostname or "").removeprefix("www.") == "nature.com" and RESEARCH_PAPER.match(url.path):
         return True
     if HOROSCOPE.search(title):
         return True
