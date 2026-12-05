@@ -239,7 +239,8 @@ async def resolve_redirect(
 
 
 # What Chrome sends (matching BROWSER_USER_AGENT's version and platform): only its user agent, with Python's
-# other headers, was easy to tell from a browser. Not br or zstd: httpx can't read them here.
+# other headers, was easy to tell from a browser. Its accept-encoding (gzip, deflate, br, zstd) is httpx's own,
+# with brotli and zstandard installed.
 _CHROME = re.search(r"Chrome/(\d+)", _BROWSER_UA).group(1)
 _CHROME_HINTS = {
     "sec-ch-ua": f'"Chromium";v="{_CHROME}", "Google Chrome";v="{_CHROME}", "Not_A Brand";v="99"',

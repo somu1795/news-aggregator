@@ -290,3 +290,16 @@ async def test_googles_cookies_outlast_a_restart(mock_redis):
         asked = respx.get(other).mock(return_value=httpx.Response(302, headers={"Location": PUBLISHER_URL}))
         await resolve_link(restarted, mock_redis, other)
     assert "NID=abc" in asked.calls.last.request.headers["cookie"]
+
+
+@respx.mock
+async def test_google_may_answer_in_brotli_or_zstandard_as_to_chrome(mock_redis):
+    """Chrome accepts br and zstd (smaller than gzip); a client that can't read them didn't offer them."""
+    import brotli
+    page = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(
+        200, content=brotli.compress(PAGE_WITH_PAYLOAD.encode()), headers={"content-encoding": "br"}))
+    respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(PUBLISHER_URL)))
+    async with httpx.AsyncClient() as client:
+        assert await resolve_link(client, mock_redis, GOOGLE_URL) == PUBLISHER_URL
+    offered = {e.strip() for e in page.calls.last.request.headers["accept-encoding"].split(",")}
+    assert {"gzip", "deflate", "br", "zstd"} <= offered
