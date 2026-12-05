@@ -31,7 +31,9 @@ def no_request_jitter(monkeypatch):
     monkeypatch.setattr(settings, "FEED_JITTER_SECONDS", 0.0)
     monkeypatch.setattr(settings, "FEED_HOST_GAP_SECONDS", 0.0)
     monkeypatch.setattr(settings, "LINK_RESOLVE_GAP_SECONDS", 0.0)
+    monkeypatch.setattr(settings, "LINK_RESOLVE_GAP_MAX_SECONDS", 0.0)
     monkeypatch.setattr(google_news, "_GOOGLE", HostLimits("links", forgive_after=google_news.FORGIVE_AFTER))  # Google's pauses don't carry from test to test
+    monkeypatch.setattr(google_news, "_saved_cookies", None)  # Nor its cookies
 
 
 @pytest.fixture(autouse=True)

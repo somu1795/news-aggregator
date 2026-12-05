@@ -10,6 +10,7 @@ import pytest
 import respx
 from structlog.testing import capture_logs
 
+from config import settings
 from services.links.google_news import RESOLVED_URL_PREFIX, _is_unresolved, decode_with_signature, resolve_link
 
 ARTICLE_ID = "CBMiTestArticle123"
@@ -183,7 +184,15 @@ async def test_a_publisher_refusing_the_redirect_still_gives_its_url(mock_redis)
 async def test_requests_to_google_are_spaced_out(mock_redis, monkeypatch):
     import time
     from services.links import resolve_links
+    from services.links import google_news
     monkeypatch.setattr("services.links.google_news.settings.LINK_RESOLVE_GAP_SECONDS", 0.05)
+    monkeypatch.setattr("services.links.google_news.settings.LINK_RESOLVE_GAP_MAX_SECONDS", 0.2)
+    drawn = []
+
+    def uniform(low, high):  # Each gap drawn at random between the two, so requests don't tick like a clock
+        drawn.append((low, high))
+        return low
+    monkeypatch.setattr(google_news.random, "uniform", uniform)
     started = []
 
     def answer(request):
@@ -198,6 +207,7 @@ async def test_requests_to_google_are_spaced_out(mock_redis, monkeypatch):
 
     assert [h["link"] for h in headlines] == [f"{PUBLISHER_URL}/CBMi{i}" for i in range(4)]
     assert len(started) == 4 and all(b - a >= 0.045 for a, b in zip(started, started[1:])), started
+    assert drawn and set(drawn) == {(0.05, 0.2)}
 
 
 @respx.mock
@@ -224,6 +234,59 @@ def test_a_full_budget_of_google_links_fits_the_topic_phase():
     from config import Settings
     defaults = Settings.model_fields
     gap, budget = defaults["LINK_RESOLVE_GAP_SECONDS"].default, defaults["LINK_RESOLVE_BUDGET"].default
-    assert gap >= 1.0  # Faster bursts got Google's 429s, which then repeated every time a pause ended (Dec 2026)
-    # At most 4 requests a link (custom resolver and fallback), each a gap apart, inside the topic phase's cap
-    assert budget * 4 * gap < defaults["TOPIC_REFRESH_TIMEOUT_SECONDS"].default
+    longest = defaults["LINK_RESOLVE_GAP_MAX_SECONDS"].default
+    assert 1.0 <= gap < longest  # Faster bursts got Google's 429s, which then repeated every time a pause ended (Dec 2026)
+    # At most 4 requests a link (custom resolver and fallback), each up to the longest gap apart, inside the topic phase's cap
+    assert budget * 4 * longest < defaults["TOPIC_REFRESH_TIMEOUT_SECONDS"].default
+
+
+PAGE_WITH_PAYLOAD = '<html><body><c-wiz data-p="%.@.1,2,3,4,5,6,7,8]"></c-wiz></body></html>'
+
+
+@respx.mock
+async def test_requests_to_google_look_like_chrome_opening_the_link(mock_redis):
+    """Only a Chrome user agent, with Python's other headers, was easy to tell from a browser (Dec 2026)."""
+    page = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(200, text=PAGE_WITH_PAYLOAD))
+    batch = respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(PUBLISHER_URL)))
+    async with httpx.AsyncClient() as client:
+        assert await resolve_link(client, mock_redis, GOOGLE_URL) == PUBLISHER_URL
+
+    version = settings.BROWSER_USER_AGENT.split("Chrome/")[1].split(".")[0]
+    opened = page.calls.last.request.headers
+    assert f'"Google Chrome";v="{version}"' in opened["sec-ch-ua"] and opened["sec-ch-ua-platform"] == '"Windows"'
+    assert opened["sec-fetch-mode"] == "navigate" and opened["sec-fetch-site"] == "none"
+    assert opened["accept"].startswith("text/html") and opened["accept-language"].startswith("en-US")
+    assert "referer" not in opened  # Our site's address isn't given away
+    asked = batch.calls.last.request.headers
+    assert asked["origin"] == "https://news.google.com" and asked["referer"] == GOOGLE_URL  # Asked from the article's page
+    assert asked["x-same-domain"] == "1" and asked["sec-fetch-mode"] == "cors" and asked["sec-fetch-site"] == "same-origin"
+    assert asked["user-agent"] == settings.BROWSER_USER_AGENT and asked["sec-ch-ua"] == opened["sec-ch-ua"]
+
+
+@respx.mock
+async def test_the_fallback_asks_like_chrome_too(mock_redis):
+    respx.get(ARTICLE_PAGE).mock(return_value=httpx.Response(200, text=PAGE_WITH_SIGNATURE))
+    batch = respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(PUBLISHER_URL)))
+    async with httpx.AsyncClient() as client:
+        assert await decode_with_signature(client, GOOGLE_URL) == PUBLISHER_URL
+    assert respx.calls[0].request.headers["sec-fetch-mode"] == "navigate"
+    assert batch.calls.last.request.headers["origin"] == "https://news.google.com"
+
+
+@respx.mock
+async def test_googles_cookies_outlast_a_restart(mock_redis):
+    """A browser keeps Google's cookies; a restart made us a new visitor every time."""
+    from services.links import google_news
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(
+        302, headers=[("Location", PUBLISHER_URL), ("Set-Cookie", "NID=abc; Domain=.google.com; Path=/; Max-Age=86400")]))
+    respx.get(PUBLISHER_URL).mock(return_value=httpx.Response(200, headers={"Set-Cookie": "session=x; Path=/"}))
+    async with httpx.AsyncClient() as client:
+        await resolve_link(client, mock_redis, GOOGLE_URL)
+    async with httpx.AsyncClient() as restarted:
+        await google_news.restore_cookies(restarted, mock_redis)
+        assert restarted.cookies.get("NID", domain=".google.com") == "abc"
+        assert [c.name for c in restarted.cookies.jar] == ["NID"]  # The publisher's aren't Google's to keep
+        other = "https://news.google.com/rss/articles/CBMiOther?oc=5"
+        asked = respx.get(other).mock(return_value=httpx.Response(302, headers={"Location": PUBLISHER_URL}))
+        await resolve_link(restarted, mock_redis, other)
+    assert "NID=abc" in asked.calls.last.request.headers["cookie"]

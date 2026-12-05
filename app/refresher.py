@@ -271,6 +271,7 @@ async def run() -> None:
         poller = FeedPoller(redis_client)  # What it remembers about each feed and host, for the refresher's whole life
         await poller.restore(redis_client)  # Pauses hosts asked for before a restart
         await google_news.restore_pause(redis_client)
+        await google_news.restore_cookies(http_client, redis_client)  # The same visitor to Google as before
         first = await until_first_cycle(redis_client)
         if first:
             logger.info("Waiting for the cycle the last run had due", seconds=round(first))

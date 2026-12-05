@@ -73,3 +73,6 @@ TOPIC_BATCH_KEY = "feed-batch:topics"  # When the topic feeds were last fetched 
 def host_pause_key(scope: str, host: str) -> str:
     """Redis key holding a host's pause and strikes ("feeds" or "links"), so they outlast a refresher restart."""
     return f"host-pause:{scope}:{host}"
+
+
+GOOGLE_COOKIES_KEY = "google-cookies"  # Google's cookies to link resolution, kept across restarts (services/links/google_news.py)

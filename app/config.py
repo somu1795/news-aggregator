@@ -89,12 +89,14 @@ class Settings(BaseSettings):
     # requests (5,248 links a day, two requests each), so they're spaced too, and paused on a
     # 429/503 like the feeds (a pause of their own: Google limits the two separately). A cycle
     # resolves a median of 7 links but up to ~300 (Nov 17, 2026). At 0.05 s apart Google answered
-    # 429 within seconds of every pause ending (Dec 2026), so: a second apart, and at most
-    # LINK_RESOLVE_BUDGET new links per phase (main views, topic views), the newest first; the rest
-    # keep Google's link until a later refresh. 20 links, up to 4 requests each, fit the topic
-    # phase's TOPIC_REFRESH_TIMEOUT_SECONDS; two phases a refresh allow ~480 new links an hour (~190 come)
+    # 429 within seconds of every pause ending (Dec 2026), so: 1 to 3 s apart (drawn at random, as a
+    # person's clicks aren't a clock's ticks), and at most LINK_RESOLVE_BUDGET new links per phase
+    # (main views, topic views), the newest first; the rest keep Google's link until a later refresh.
+    # 12 links, up to 4 requests each, fit the topic phase's TOPIC_REFRESH_TIMEOUT_SECONDS even at the
+    # longest gaps; two phases a refresh allow ~290 new links an hour (~190 come)
     LINK_RESOLVE_GAP_SECONDS: float = 1.0
-    LINK_RESOLVE_BUDGET: int = 20
+    LINK_RESOLVE_GAP_MAX_SECONDS: float = 3.0
+    LINK_RESOLVE_BUDGET: int = 12
     BACKOFF_BASE: int = 2
 
     # --- Tagger (topic views) ---

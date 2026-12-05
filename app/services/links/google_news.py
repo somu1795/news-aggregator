@@ -21,7 +21,10 @@ retried; the links stay Google's, uncached, until a refresh after the pause).
 
 import asyncio
 import json
+import random
 import re
+import time
+from http.cookiejar import Cookie
 from typing import Optional
 from urllib.parse import quote
 
@@ -31,6 +34,7 @@ import structlog
 from bs4 import BeautifulSoup
 
 from config import settings
+from keys import GOOGLE_COOKIES_KEY
 from services.feeds.poller import HostLimits
 
 logger = structlog.get_logger(__name__)
@@ -53,11 +57,52 @@ async def restore_pause(redis_client: aioredis.Redis) -> None:
     await _GOOGLE.restore(redis_client)
 
 
+_saved_cookies: Optional[str] = None  # Google's cookies as last written to Redis
+
+
+def _google_cookies(client: httpx.AsyncClient) -> list:
+    return [{"name": c.name, "value": c.value, "domain": c.domain, "path": c.path, "expires": c.expires,
+             "secure": c.secure} for c in client.cookies.jar if c.domain.lstrip(".").endswith("google.com")]
+
+
+async def _remember_cookies(client: httpx.AsyncClient, redis_client: aioredis.Redis) -> None:
+    """
+    Writes Google's cookies to Redis when they changed, so a restarted refresher is the same visitor
+    to Google, as a browser would be, not a new one each time.
+    """
+    global _saved_cookies
+    cookies = json.dumps(_google_cookies(client), sort_keys=True)
+    if cookies == _saved_cookies:
+        return
+    try:
+        await redis_client.set(GOOGLE_COOKIES_KEY, cookies, ex=30 * 86400)
+        _saved_cookies = cookies
+    except Exception as e:
+        logger.debug("Google's cookies not saved (non-critical)", error=str(e))
+
+
+async def restore_cookies(client: httpx.AsyncClient, redis_client: aioredis.Redis) -> None:
+    """Takes up the cookies Google gave link resolution before a restart (unexpired ones)."""
+    global _saved_cookies
+    try:
+        saved = await redis_client.get(GOOGLE_COOKIES_KEY)
+        for c in json.loads(saved) if saved else []:
+            if c["expires"] is not None and c["expires"] < time.time():
+                continue
+            client.cookies.jar.set_cookie(Cookie(
+                0, c["name"], c["value"], None, False, c["domain"], True, c["domain"].startswith("."), c["path"], True,
+                c["secure"], c["expires"], False, None, None, {}))
+        _saved_cookies = saved
+    except Exception as e:
+        logger.warning("Google's cookies not restored", error=str(e))
+
+
 async def _take_turn() -> bool:
     """Waits for the next request to Google's turn; False if it asked us to slow down."""
     if _GOOGLE.paused(_GOOGLE_HOST):
         return False
-    await _GOOGLE.take_turn(_GOOGLE_HOST, settings.LINK_RESOLVE_GAP_SECONDS)
+    await _GOOGLE.take_turn(_GOOGLE_HOST, random.uniform(settings.LINK_RESOLVE_GAP_SECONDS,
+                                                         settings.LINK_RESOLVE_GAP_MAX_SECONDS))
     return not _GOOGLE.paused(_GOOGLE_HOST)
 
 
@@ -117,7 +162,6 @@ async def resolve_redirect(
     except Exception as e:
         logger.debug("URL cache lookup failed (non-critical)", url=url, error=str(e))
 
-    headers = {"user-agent": _BROWSER_UA}
     resolved_url = url  # Default fallback
 
     for attempt in range(settings.FETCH_RETRIES):
@@ -126,7 +170,7 @@ async def resolve_redirect(
         try:
             # 2. Initial GET, following redirects
             initial_resp = await client.get(
-                url, headers=headers, follow_redirects=True, timeout=settings.REQUEST_TIMEOUT,
+                url, headers=_PAGE_HEADERS, follow_redirects=True, timeout=settings.REQUEST_TIMEOUT,
             )
             final_url = str(initial_resp.url)
             if "news.google.com" not in final_url:  # Whatever the publisher answered (a 403 to bots), that's its URL
@@ -152,15 +196,11 @@ async def resolve_redirect(
             payload = {
                 "f.req": json.dumps([[["Fbv4je", json.dumps(obj[:-6] + obj[-2:]), "null", "generic"]]])
             }
-            post_headers = {
-                "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
-                "user-agent": _BROWSER_UA,
-            }
             batch_url = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
             if not await _take_turn():
                 break
             response = await client.post(
-                batch_url, headers=post_headers, data=payload, timeout=settings.REQUEST_TIMEOUT,
+                batch_url, headers=_batch_headers(final_url), data=payload, timeout=settings.REQUEST_TIMEOUT,
             )
             if _slowed_down(response):
                 break
@@ -197,9 +237,51 @@ async def resolve_redirect(
 
 # --- The fallback, and the order of the two ---
 
+
+# What Chrome sends (matching BROWSER_USER_AGENT's version and platform): only its user agent, with Python's
+# other headers, was easy to tell from a browser. Not br or zstd: httpx can't read them here.
+_CHROME = re.search(r"Chrome/(\d+)", _BROWSER_UA).group(1)
+_CHROME_HINTS = {
+    "sec-ch-ua": f'"Chromium";v="{_CHROME}", "Google Chrome";v="{_CHROME}", "Not_A Brand";v="99"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+}
+# Opening an article's link from outside Google, as from a feed reader: no referer, so our site isn't named
+_PAGE_HEADERS = {
+    **_CHROME_HINTS,
+    "upgrade-insecure-requests": "1",
+    "user-agent": _BROWSER_UA,
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,"
+              "application/signed-exchange;v=b3;q=0.7",
+    "sec-fetch-site": "none",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-user": "?1",
+    "sec-fetch-dest": "document",
+    "accept-language": "en-US,en;q=0.9",
+    "priority": "u=0, i",
+}
+
+
+def _batch_headers(page_url: str) -> dict:
+    """What the article's page sends with its own request for the publisher's link."""
+    return {
+        **_CHROME_HINTS,
+        "user-agent": _BROWSER_UA,
+        "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
+        "x-same-domain": "1",
+        "accept": "*/*",
+        "origin": "https://news.google.com",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-dest": "empty",
+        "referer": page_url,
+        "accept-language": "en-US,en;q=0.9",
+        "priority": "u=1, i",
+    }
+
+
 _ARTICLE_ID = re.compile(r"news\.google\.com/(?:rss/)?articles/([^/?#]+)")
 _BATCH_URL = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
-_USER_AGENT = settings.BROWSER_USER_AGENT
 
 # The fallback only runs for links the custom resolver failed on; if that's
 # every link (Google changed something), don't fire them all at once.
@@ -225,7 +307,7 @@ async def decode_with_signature(client: httpx.AsyncClient, url: str) -> Optional
             return None
         page = await client.get(
             f"https://news.google.com/rss/articles/{article_id}",
-            headers={"user-agent": _USER_AGENT},
+            headers=_PAGE_HEADERS,
             follow_redirects=True,
             timeout=settings.REQUEST_TIMEOUT,
         )
@@ -246,7 +328,7 @@ async def decode_with_signature(client: httpx.AsyncClient, url: str) -> Optional
             return None
         response = await client.post(
             _BATCH_URL,
-            headers={"content-type": "application/x-www-form-urlencoded;charset=UTF-8", "user-agent": _USER_AGENT},
+            headers=_batch_headers(str(page.url)),
             content=f"f.req={quote(json.dumps([[['Fbv4je', inner]]]))}",
             timeout=settings.REQUEST_TIMEOUT,
         )
@@ -270,6 +352,7 @@ async def resolve_link(client: httpx.AsyncClient, redis_client: aioredis.Redis, 
         return await _resolve_link(client, redis_client, url)
     finally:
         await _GOOGLE.remember(redis_client, _GOOGLE_HOST)  # If Google paused it (or a pause was forgotten), for a restart
+        await _remember_cookies(client, redis_client)
 
 
 async def _resolve_link(client: httpx.AsyncClient, redis_client: aioredis.Redis, url: str) -> str:

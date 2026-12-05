@@ -220,7 +220,8 @@ def strict_sport(topic_catalog, monkeypatch):
 
 
 @respx.mock
-async def test_topic_views_are_published(mock_redis, poller, topic_catalog):
+async def test_topic_views_are_published(mock_redis, poller, topic_catalog, monkeypatch):
+    monkeypatch.setattr("services.links.settings.LINK_RESOLVE_BUDGET", 100)  # More new Google links at once than the budget
     tagger = respx.post(TAGGER).mock(side_effect=fake_tagger)
     assert await refresh(mock_redis, poller) == 3
 
