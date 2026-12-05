@@ -19,6 +19,8 @@ from typing import AsyncIterator, Dict, Iterable, List
 import httpcore
 import httpx
 
+from services.chrome_transport import ChromeTransport
+
 MAX_REDIRECTS = 5
 
 
@@ -76,16 +78,20 @@ class _PublicOnly(httpcore.AsyncNetworkBackend):
         await self._backend.sleep(seconds)
 
 
-def public_client(internal: Iterable[str] = (), limits: httpx.Limits = httpx.Limits(), **kwargs) -> httpx.AsyncClient:
+def public_client(internal: Iterable[str] = (), limits: httpx.Limits = httpx.Limits(), as_chrome: Iterable[str] = (),
+                  **kwargs) -> httpx.AsyncClient:
     """
     An HTTP/2 client that connects to public internet addresses only, checked when it connects.
     `internal`: the URLs of our own services (the tagger, the LLM, the browsers; empty ones are
-    skipped), whose hosts it reaches as any client would. kwargs are httpx.AsyncClient's.
+    skipped), whose hosts it reaches as any client would. `as_chrome`: hosts it asks as Chrome
+    does, connection included (services.chrome_transport; well-known public hosts only, as that
+    connection isn't checked). kwargs are httpx.AsyncClient's.
     """
     transport = httpx.AsyncHTTPTransport(http2=True, limits=limits)
     # httpx has no option for it: the pool it made, with our way of connecting
     transport._pool._network_backend = _PublicOnly()
     mounts = {f"all://{httpx.URL(url).host}": httpx.AsyncHTTPTransport(http2=True, limits=limits) for url in internal if url}
+    mounts |= {f"all://{host}": ChromeTransport() for host in as_chrome}
     return httpx.AsyncClient(transport=transport, mounts=mounts, **kwargs)
 
 

@@ -266,7 +266,9 @@ async def run() -> None:
     redis_client = create_redis_client(socket_timeout=settings.REFRESH_INTERVAL_SECONDS + 10, retries=3)
     limits = httpx.Limits(max_connections=50, max_keepalive_connections=20)
     # Feeds, publishers and icons are other people's servers: public addresses only, but for the tagger
-    async with public_client([settings.TAGGER_URL], limits=limits, timeout=settings.REQUEST_TIMEOUT) as http_client:
+    # Google, which refused Python's own connection, is asked as Chrome (feeds and links: services.chrome_transport)
+    async with public_client([settings.TAGGER_URL], limits=limits, as_chrome=["news.google.com"],
+                             timeout=settings.REQUEST_TIMEOUT) as http_client:
         logger.info("Refresher started", interval=settings.REFRESH_INTERVAL_SECONDS)
         poller = FeedPoller(redis_client)  # What it remembers about each feed and host, for the refresher's whole life
         await poller.restore(redis_client)  # Pauses hosts asked for before a restart
