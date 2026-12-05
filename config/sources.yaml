@@ -100,6 +100,9 @@ regions:
     - name: Google News India Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-IN&gl=IN&ceid=IN:en
       label: tech
+    - name: Google News India Science
+      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-IN&gl=IN&ceid=IN:en
+      label: science
     - name: Google News India Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-IN&gl=IN&ceid=IN:en
       label: sport
@@ -193,6 +196,9 @@ regions:
     - name: Google News UK Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-GB&gl=GB&ceid=GB:en
       label: tech
+    - name: Google News UK Science
+      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-GB&gl=GB&ceid=GB:en
+      label: science
     - name: Google News UK Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-GB&gl=GB&ceid=GB:en
       label: sport
@@ -260,6 +266,9 @@ regions:
     - name: Google News US Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-US&gl=US&ceid=US:en
       label: tech
+    - name: Google News US Science
+      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-US&gl=US&ceid=US:en
+      label: science
     - name: Google News US Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-US&gl=US&ceid=US:en
       label: sport
@@ -340,6 +349,9 @@ regions:
     - name: Google News South Africa Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-ZA&gl=ZA&ceid=ZA:en
       label: tech
+    - name: Google News South Africa Science
+      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-ZA&gl=ZA&ceid=ZA:en
+      label: science
     - name: Google News South Africa Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-ZA&gl=ZA&ceid=ZA:en
       label: sport
@@ -407,6 +419,9 @@ regions:
     - name: Google News Australia Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-AU&gl=AU&ceid=AU:en
       label: tech
+    - name: Google News Australia Science
+      url: https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=en-AU&gl=AU&ceid=AU:en
+      label: science
     - name: Google News Australia Sports
       url: https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-AU&gl=AU&ceid=AU:en
       label: sport
@@ -489,7 +504,8 @@ topic_extras:
   url: https://www.quantamagazine.org/feed/
   label: science
 # Added Dec 2026: science straight from the publishers that made up most of Google's science sections,
-# which replace them (each of their links cost a request to Google). Google News Science (extras) stays for the rest.
+# which replace five of them (each of their links costs a request to Google). Google News Science (extras) and one
+# Google science section per region (India, UK, US, South Africa, Australia) stay, for what these don't carry.
 - name: Nature
   url: https://www.nature.com/nature.rss  # Its research papers are left out (services/feeds/unwanted.py)
   label: science
