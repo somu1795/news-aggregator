@@ -6,6 +6,7 @@ fallback runs only when the custom resolver's result is still a Google URL.
 import json
 
 import httpx
+import pytest
 import respx
 from structlog.testing import capture_logs
 
@@ -139,6 +140,30 @@ async def test_googles_pause_on_link_resolution_outlasts_a_restart(mock_redis, m
         assert await resolve_link(client, mock_redis, GOOGLE_URL) == GOOGLE_URL
     assert page.call_count == 1  # Still paused: not asked again
     assert await mock_redis.keys("host-pause:feeds:*") == []  # The feeds' pauses are their own
+
+
+@respx.mock
+async def test_one_answer_after_googles_pause_does_not_forgive_it(mock_redis, monkeypatch):
+    """Google let a link or two through after each pause, then refused again: the pauses kept restarting at 10 min (Dec 2026)."""
+    from types import SimpleNamespace
+    from services.feeds import poller as poller_module
+    from services.links import google_news
+    from config import settings as app_settings
+    other = "https://news.google.com/rss/articles/CBMiOther?oc=5"
+    third = "https://news.google.com/rss/articles/CBMiThird?oc=5"
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(429))
+    respx.get(other).mock(return_value=httpx.Response(302, headers={"Location": PUBLISHER_URL}))
+    respx.get(PUBLISHER_URL).mock(return_value=httpx.Response(200))
+    respx.get(third).mock(return_value=httpx.Response(429))
+    async with httpx.AsyncClient() as client:
+        await resolve_link(client, mock_redis, GOOGLE_URL)  # Paused 10 min
+        now = poller_module.time.monotonic() + app_settings.FEED_BACKOFF_SECONDS + 1
+        monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=lambda: now, time=__import__("time").time))
+        assert await resolve_link(client, mock_redis, other) == PUBLISHER_URL  # One answer after the pause
+        await resolve_link(client, mock_redis, third)  # Refused again: the second strike
+    assert google_news.FORGIVE_AFTER > 1
+    assert google_news._GOOGLE.backoff["news.google.com"].until - now == pytest.approx(
+        2 * app_settings.FEED_BACKOFF_SECONDS, abs=1)
 
 
 @respx.mock

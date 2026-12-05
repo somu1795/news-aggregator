@@ -229,6 +229,22 @@ def test_an_answer_to_a_request_sent_before_a_pause_does_not_lift_it():
     assert limits.paused("outlet.example") and limits.backoff["outlet.example"].strikes == 1
 
 
+def test_a_host_that_must_answer_several_times_keeps_its_strikes_until_it_has(monkeypatch):
+    limits = HostLimits(forgive_after=3)
+    limits.back_off("outlet.example", httpx.Response(429))
+    advance(monkeypatch, settings.FEED_BACKOFF_SECONDS + 1)
+    limits.answered("outlet.example")
+    limits.answered("outlet.example")
+    assert limits.backoff["outlet.example"].strikes == 1  # Two answers: not yet forgiven
+    limits.back_off("outlet.example", httpx.Response(429))  # The second strike, twice as long
+    assert limits.backoff["outlet.example"].until - poller_module.time.monotonic() == pytest.approx(
+        2 * settings.FEED_BACKOFF_SECONDS, abs=1)
+    advance(monkeypatch, 2 * settings.FEED_BACKOFF_SECONDS + 1)
+    for _ in range(3):
+        limits.answered("outlet.example")
+    assert "outlet.example" not in limits.backoff  # Three in a row: forgotten
+
+
 @respx.mock
 async def test_a_pause_and_its_strikes_outlast_a_restart(mock_redis, monkeypatch):
     respx.get(FEED).mock(return_value=httpx.Response(429))
