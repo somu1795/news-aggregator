@@ -97,11 +97,18 @@ def _schedule(state: _FeedState, changed: bool) -> None:
     state.next_fetch = time.monotonic() + state.interval - settings.REFRESH_INTERVAL_SECONDS / 4
 
 
+# Google let a request or two through after each pause, then refused again (its links, Dec 2026, then its
+# feeds): forgiven after one answer, its pauses kept restarting at 10 min. Forgiven after about a refresh's
+# worth of answers, they keep doubling.
+GOOGLE_FORGIVE_AFTER = 50
+
+
 class HostLimits:
     """
     Being polite to hosts: requests to one start at least a gap apart (take_turn), and one that
     answers 429/503 is paused (back_off: its Retry-After, or 10 min doubling up to 2 h), its
-    strikes forgotten once it answers `forgive_after` times in a row after the pause (answered).
+    strikes forgotten once it answers `forgive_after` times in a row after the pause (answered): a number
+    for every host, or by host (1 for the others).
 
     Pauses and strikes are also kept in Redis (remember, restore), under a scope of their own
     (the feeds', link resolution's), so a restarted refresher doesn't ask a host that is still
@@ -110,7 +117,7 @@ class HostLimits:
     unavailable a restart just starts without the pauses, as before.
     """
 
-    def __init__(self, scope: str = "feeds", forgive_after: int = 1):
+    def __init__(self, scope: str = "feeds", forgive_after: int | Dict[str, int] = 1):
         self.scope = scope
         self.forgive_after = forgive_after
         self.backoff: Dict[str, _HostBackoff] = {}  # By host
@@ -154,7 +161,8 @@ class HostLimits:
         if state is None or self.paused(host):
             return
         state.answers += 1
-        if state.answers >= self.forgive_after:
+        needed = self.forgive_after if isinstance(self.forgive_after, int) else self.forgive_after.get(host, 1)
+        if state.answers >= needed:
             self.backoff.pop(host)
 
     async def remember(self, redis_client: aioredis.Redis, host: str) -> None:
@@ -207,7 +215,7 @@ class FeedPoller(HostLimits):
     """
 
     def __init__(self, redis_client: Optional[aioredis.Redis] = None):
-        super().__init__("feeds")
+        super().__init__("feeds", forgive_after={"news.google.com": GOOGLE_FORGIVE_AFTER})
         self.redis = redis_client
         self.feeds: Dict[str, _FeedState] = {}  # By feed URL
         self.dirty: set = set()  # Feeds asked since their state was last saved

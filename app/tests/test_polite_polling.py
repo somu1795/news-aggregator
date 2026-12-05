@@ -245,6 +245,20 @@ def test_a_host_that_must_answer_several_times_keeps_its_strikes_until_it_has(mo
     assert "outlet.example" not in limits.backoff  # Three in a row: forgotten
 
 
+def test_google_news_feeds_must_answer_many_times_before_their_strikes_are_forgotten(poller, monkeypatch):
+    """Google let a feed or two through after each pause, then refused again, so the pauses kept restarting at 10 min (Dec 2026)."""
+    for host in ("news.google.com", "outlet.example"):
+        poller.back_off(host, httpx.Response(429))
+    advance(monkeypatch, settings.FEED_BACKOFF_SECONDS + 1)
+    for host in ("news.google.com", "outlet.example"):
+        poller.answered(host)
+    assert "outlet.example" not in poller.backoff  # Other hosts: forgotten at their first answer
+    assert poller.backoff["news.google.com"].strikes == 1
+    poller.back_off("news.google.com", httpx.Response(429))  # The second strike, twice as long
+    assert poller.backoff["news.google.com"].until - poller_module.time.monotonic() == pytest.approx(
+        2 * settings.FEED_BACKOFF_SECONDS, abs=1)
+
+
 @respx.mock
 async def test_a_pause_and_its_strikes_outlast_a_restart(mock_redis, monkeypatch):
     respx.get(FEED).mock(return_value=httpx.Response(429))

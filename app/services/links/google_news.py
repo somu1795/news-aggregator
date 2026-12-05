@@ -35,7 +35,7 @@ from bs4 import BeautifulSoup
 
 from config import settings
 from keys import GOOGLE_COOKIES_KEY
-from services.feeds.poller import HostLimits
+from services.feeds.poller import GOOGLE_FORGIVE_AFTER, HostLimits
 
 logger = structlog.get_logger(__name__)
 
@@ -46,9 +46,7 @@ RESOLVED_URL_TTL = 86400  # 24 hours
 
 _BROWSER_UA = settings.BROWSER_USER_AGENT
 _GOOGLE_HOST = "news.google.com"
-# Google let a link or two through after each pause, then refused again: forgiven after one answer, its
-# pauses kept restarting at 10 min. Forgiven after about a refresh's worth of answers, they keep doubling.
-FORGIVE_AFTER = 50
+FORGIVE_AFTER = GOOGLE_FORGIVE_AFTER  # Its pauses keep doubling until it answers this many times in a row
 _GOOGLE = HostLimits("links", forgive_after=FORGIVE_AFTER)  # Link resolution's own spacing and pause (one long-lived process)
 
 
