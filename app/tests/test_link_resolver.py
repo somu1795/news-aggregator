@@ -303,3 +303,18 @@ async def test_google_may_answer_in_brotli_or_zstandard_as_to_chrome(mock_redis)
         assert await resolve_link(client, mock_redis, GOOGLE_URL) == PUBLISHER_URL
     offered = {e.strip() for e in page.calls.last.request.headers["accept-encoding"].split(",")}
     assert {"gzip", "deflate", "br", "zstd"} <= offered
+
+
+@respx.mock
+async def test_links_wait_while_google_is_left_alone_just_after_the_hour(mock_redis, monkeypatch):
+    from types import SimpleNamespace
+    import time as real_time
+    from services.feeds import poller as poller_module
+    monkeypatch.setattr(settings, "GOOGLE_QUIET_MINUTES", 5)
+    wall = (real_time.time() // 3600) * 3600 + 2 * 60  # :02
+    monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=real_time.monotonic, time=lambda: wall))
+    page = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(302, headers={"Location": PUBLISHER_URL}))
+    respx.get(PUBLISHER_URL).mock(return_value=httpx.Response(200))
+    async with httpx.AsyncClient() as client:
+        assert await resolve_link(client, mock_redis, GOOGLE_URL) == GOOGLE_URL  # Left for a later refresh
+    assert page.call_count == 0

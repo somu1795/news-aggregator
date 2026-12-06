@@ -346,6 +346,30 @@ async def test_topic_feeds_are_asked_a_slice_a_cycle_each_hosts_spread_over_the_
     assert set(results) == {s.name for s in google} and all(results.values())
 
 
+def at_minute(monkeypatch, minute):
+    """Sets the poller's wall clock to that minute past the hour (its monotonic clock keeps running)."""
+    wall = (time.time() // 3600) * 3600 + minute * 60
+    monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=time.monotonic, time=lambda: wall))
+
+
+# Google refused the first cycle after every hour and half hour, after 3 requests, though 22 had passed 5 min
+# before (Dec 6, 2026): Google is left alone then, its feeds asked the cycle after, as after a pause
+@respx.mock
+async def test_google_is_left_alone_just_after_the_hour_and_half_hour(poller, monkeypatch):
+    monkeypatch.setattr(settings, "GOOGLE_QUIET_MINUTES", 5)
+    google = respx.get("https://news.google.com/rss/x").mock(return_value=httpx.Response(200, content=rss("g")))
+    respx.get(FEED).mock(return_value=httpx.Response(200, content=rss("a")))
+    catalog = SimpleNamespace(topic_feeds=[SimpleNamespace(name="Google Sports", url="https://news.google.com/rss/x"),
+                                           SimpleNamespace(name="Outlet Sports", url=FEED)])
+    async with httpx.AsyncClient() as client:
+        at_minute(monkeypatch, 31)
+        results = await poller.fetch_topic_feeds(client, catalog)
+        assert google.call_count == 0 and results["Outlet Sports"]  # Other hosts are asked as usual
+        at_minute(monkeypatch, 36)
+        results = await poller.fetch_topic_feeds(client, catalog)
+    assert google.call_count == 1 and results["Google Sports"]
+
+
 @respx.mock
 async def test_a_restart_mid_batch_asks_only_the_slices_still_to_come(mock_redis, monkeypatch):
     slices = settings.TOPIC_FEEDS_INTERVAL_SECONDS // settings.REFRESH_INTERVAL_SECONDS

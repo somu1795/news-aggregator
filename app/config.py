@@ -92,12 +92,16 @@ class Settings(BaseSettings):
     # 429 within seconds of every pause ending (Dec 2026), so: 1 to 3 s apart (drawn at random, as a
     # person's clicks aren't a clock's ticks), and at most LINK_RESOLVE_BUDGET new links per phase
     # (main views, topic views), the newest first; the rest keep Google's link until a later refresh.
-    # 12 links (up to 4 requests each) still drew a 429 about twice an hour (Dec 5, 2026): 6, with
-    # Chrome's own connection (services/chrome_transport.py). Two phases a refresh allow ~144 new links
-    # an hour (~190 come), so the rest keep Google's link longer; raise it again if the 429s stop
+    # 12 links, up to 4 requests each, fit the topic phase's TOPIC_REFRESH_TIMEOUT_SECONDS even at the
+    # longest gaps; two phases a refresh allow ~290 new links an hour (~190 come). 6 (Dec 5, 2026) fell
+    # behind: the topic tabs' backlog grew from 476 to 665 links in 11 hours
     LINK_RESOLVE_GAP_SECONDS: float = 1.0
     LINK_RESOLVE_GAP_MAX_SECONDS: float = 3.0
-    LINK_RESOLVE_BUDGET: int = 6
+    LINK_RESOLVE_BUDGET: int = 12
+    # Google (its feeds and links) is left alone this many minutes after every hour and half hour:
+    # from Dec 5, 2026 it refused the first cycle after each, after 3 or 4 requests, though 22 had
+    # passed 5 minutes before. 5 skips one 5-minute cycle each time; 0 never skips
+    GOOGLE_QUIET_MINUTES: int = 5
     BACKOFF_BASE: int = 2
 
     # --- Tagger (topic views) ---

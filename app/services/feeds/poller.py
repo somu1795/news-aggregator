@@ -102,6 +102,12 @@ def _schedule(state: _FeedState, changed: bool) -> None:
 # feeds): forgiven after one answer, its pauses kept restarting at 10 min. Forgiven after about a refresh's
 # worth of answers, they keep doubling.
 GOOGLE_FORGIVE_AFTER = 50
+GOOGLE_HOST = "news.google.com"
+
+
+def google_quiet() -> bool:
+    """Whether it's the first GOOGLE_QUIET_MINUTES after an hour or half hour, when Google is left alone."""
+    return time.time() // 60 % 30 < settings.GOOGLE_QUIET_MINUTES
 
 
 class HostLimits:
@@ -109,7 +115,8 @@ class HostLimits:
     Being polite to hosts: requests to one start at least a gap apart (take_turn), and one that
     answers 429/503 is paused (back_off: its Retry-After, or 10 min doubling up to 2 h), its
     strikes forgotten once it answers `forgive_after` times in a row after the pause (answered): a number
-    for every host, or by host (1 for the others).
+    for every host, or by host (1 for the others). Google's host also counts as paused for the first
+    GOOGLE_QUIET_MINUTES after every hour and half hour (google_quiet).
 
     Pauses and strikes are also kept in Redis (remember, restore), under a scope of their own
     (the feeds', link resolution's), so a restarted refresher doesn't ask a host that is still
@@ -126,7 +133,7 @@ class HostLimits:
         self.saved: Dict[str, Optional[tuple]] = {}  # By host: its pause as last written to Redis
 
     def paused(self, host: str) -> bool:
-        return time.monotonic() < self.backoff.get(host, _HostBackoff()).until
+        return time.monotonic() < self.backoff.get(host, _HostBackoff()).until or (host == GOOGLE_HOST and google_quiet())
 
     async def take_turn(self, host: str, gap: float) -> None:
         """Waits until this host's next request may start, and books the one after."""
@@ -216,7 +223,7 @@ class FeedPoller(HostLimits):
     """
 
     def __init__(self, redis_client: Optional[aioredis.Redis] = None):
-        super().__init__("feeds", forgive_after={"news.google.com": GOOGLE_FORGIVE_AFTER})
+        super().__init__("feeds", forgive_after={GOOGLE_HOST: GOOGLE_FORGIVE_AFTER})
         self.redis = redis_client
         self.feeds: Dict[str, _FeedState] = {}  # By feed URL
         self.dirty: set = set()  # Feeds asked since their state was last saved
