@@ -200,7 +200,7 @@ async def test_requests_to_google_are_spaced_out(mock_redis, monkeypatch):
     headlines = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in range(4)]
 
     async with httpx.AsyncClient() as client:
-        await links.apply_resolved(mock_redis, headlines, "main")
+        await links.apply_resolved(mock_redis, headlines, resolve_rest=True)
         assert await links.resolve_waiting(client, mock_redis) == 4
     assert len(started) == 4 and all(b - a >= 0.045 for a, b in zip(started, started[1:])), started
     assert drawn and set(drawn) == {(0.05, 0.2)}
@@ -214,7 +214,7 @@ async def test_a_refresh_puts_in_the_links_known_and_leaves_the_rest_to_the_reso
     asked = respx.get(url__regex=r"https://news\.google\.com/.*")
     headlines = [{"link": link, "published": i} for i, link in enumerate(google_links)] + [{"link": PUBLISHER_URL, "published": 9}]
 
-    await links.apply_resolved(mock_redis, headlines, "main")
+    await links.apply_resolved(mock_redis, headlines, resolve_rest=True)
 
     assert [h["link"] for h in headlines] == [f"{PUBLISHER_URL}/cached", google_links[1], google_links[2], PUBLISHER_URL]
     assert links.waiting() == 2 and not asked.called  # Nothing asked of Google during the refresh
@@ -229,25 +229,38 @@ async def test_the_resolver_takes_the_newest_links_first_and_a_refresh_then_has_
         return httpx.Response(302, headers={"Location": f"{PUBLISHER_URL}/{order[-1]}"})
     respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(side_effect=answer)
     respx.get(url__regex=rf"{PUBLISHER_URL}/.*").mock(return_value=httpx.Response(200))
-    main = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in (1, 3)]
-    topics = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in (2, 3)]
+    main = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in (1, 3, 2)]
 
     async with httpx.AsyncClient() as client:
-        await links.apply_resolved(mock_redis, main, "main")
-        await links.apply_resolved(mock_redis, topics, "topics")
+        await links.apply_resolved(mock_redis, main, resolve_rest=True)
         assert await links.resolve_waiting(client, mock_redis) == 3
-    assert order == ["CBMi3", "CBMi2", "CBMi1"] and links.waiting() == 0  # A link both phases show, asked once
-    await links.apply_resolved(mock_redis, main, "main")  # The next refresh
-    assert [h["link"] for h in main] == [f"{PUBLISHER_URL}/CBMi1", f"{PUBLISHER_URL}/CBMi3"]
+    assert order == ["CBMi3", "CBMi2", "CBMi1"] and links.waiting() == 0
+    await links.apply_resolved(mock_redis, main, resolve_rest=True)  # The next refresh
+    assert [h["link"] for h in main] == [f"{PUBLISHER_URL}/CBMi{i}" for i in (1, 3, 2)]
 
 
 @respx.mock
-async def test_a_refresh_replaces_its_own_waiting_links_only(mock_redis):
-    """A link no refresh shows any more stops waiting; the other phase's still wait."""
-    await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/old", "published": 1}], "main")
-    await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/topic", "published": 1}], "topics")
-    await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/new", "published": 2}], "main")
-    assert links.waiting() == 2 and set(links._waiting["main"]) == {"https://news.google.com/rss/articles/new"}
+async def test_topic_tabs_put_in_the_links_known_and_keep_googles_for_the_rest(mock_redis):
+    """
+    Resolving the topic tabs' links too, 9 in 10 of those waiting (Dec 6, 2026), kept Google busy until
+    it refused, about 2.5 times an hour; their Google links still lead to the article.
+    """
+    known, unknown = "https://news.google.com/rss/articles/known", "https://news.google.com/rss/articles/topic"
+    await mock_redis.set(f"{RESOLVED_URL_PREFIX}{known}", f"{PUBLISHER_URL}/known")  # Resolved for the main views
+    await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/main", "published": 1}], resolve_rest=True)
+    topics = [{"link": known, "published": 2}, {"link": unknown, "published": 3}]
+
+    await links.apply_resolved(mock_redis, topics, resolve_rest=False)
+
+    assert [h["link"] for h in topics] == [f"{PUBLISHER_URL}/known", unknown]
+    assert set(links._waiting) == {"https://news.google.com/rss/articles/main"}  # The main views' still wait
+
+
+@respx.mock
+async def test_a_link_the_main_views_no_longer_show_stops_waiting(mock_redis):
+    await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/old", "published": 1}], resolve_rest=True)
+    await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/new", "published": 2}], resolve_rest=True)
+    assert set(links._waiting) == {"https://news.google.com/rss/articles/new"}
 
 
 @respx.mock
@@ -255,7 +268,7 @@ async def test_the_resolver_stops_while_googles_gate_is_closed(mock_redis):
     refused = respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(return_value=httpx.Response(429))
     headlines = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in range(3)]
     async with httpx.AsyncClient() as client:
-        await links.apply_resolved(mock_redis, headlines, "main")
+        await links.apply_resolved(mock_redis, headlines, resolve_rest=True)
         assert await links.resolve_waiting(client, mock_redis) == 0
     assert refused.call_count == 1 and google.gate.paused()  # The first refusal closes it for the rest
 

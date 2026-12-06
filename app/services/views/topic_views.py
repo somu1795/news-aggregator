@@ -164,5 +164,5 @@ async def get_topic_views(
     views = build_topic_views(catalog, results, tags_by_title, time.time(), random.Random())
     left_out = list({h["link"]: h for items in results.values() for h in items if h["title"] in misfiled}.values())
     unique = list({id(h): h for items in views.values() for h in items}.values()) + left_out
-    await apply_resolved(redis_client, unique, "topics")
+    await apply_resolved(redis_client, unique, resolve_rest=False)
     return drop_unwanted(views), left_out  # Google News items' real links can be video pages

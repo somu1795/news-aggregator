@@ -258,7 +258,7 @@ async def test_a_google_feed_refused_pauses_link_resolution_too(mock_redis, monk
     poller = FeedPoller(mock_redis, gates=[google.gate])
     async with httpx.AsyncClient() as client:
         await poller.fetch(client, "Google News X", GOOGLE_FEED)
-        await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/CBMi1", "published": 1}], "main")
+        await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/CBMi1", "published": 1}], resolve_rest=True)
         assert await links.resolve_waiting(client, mock_redis) == 0
     assert google.gate.paused() and not link.called
     assert "news.google.com" not in poller.backoff  # The gate's pause, not the poller's own
@@ -317,7 +317,7 @@ async def test_google_feeds_and_links_take_turns_at_one_pace(mock_redis, monkeyp
     poller = FeedPoller(mock_redis, gates=[google.gate])
     feeds = [SimpleNamespace(name=f"Google {i}", url=f"https://news.google.com/rss/{i}") for i in range(2)]
     async with httpx.AsyncClient() as client:
-        await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/CBMi1", "published": 1}], "main")
+        await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/CBMi1", "published": 1}], resolve_rest=True)
         await asyncio.gather(poller.fetch_all(client, feeds), links.resolve_waiting(client, mock_redis))
     started.sort()
     assert len(started) == 3 and all(b - a >= 0.045 for a, b in zip(started, started[1:])), started
