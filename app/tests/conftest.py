@@ -32,6 +32,8 @@ def no_request_jitter(monkeypatch):
     monkeypatch.setattr(settings, "FEED_HOST_GAP_SECONDS", 0.0)
     monkeypatch.setattr(settings, "GOOGLE_GAP_SECONDS", 0.0)
     monkeypatch.setattr(settings, "GOOGLE_GAP_MAX_SECONDS", 0.0)
+    monkeypatch.setattr(settings, "GOOGLE_LINK_REST_SECONDS", 0.0)
+    monkeypatch.setattr(settings, "GOOGLE_LINK_REST_MAX_SECONDS", 0.0)
     monkeypatch.setattr(settings, "GOOGLE_QUIET_MINUTES", 0)  # Tests don't depend on the time of day
     monkeypatch.setattr(google, "gate", google.Gate())  # Google's pauses don't carry from test to test
     monkeypatch.setattr(google, "_saved_cookies", None)  # Nor its cookies

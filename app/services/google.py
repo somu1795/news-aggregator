@@ -2,7 +2,8 @@
 Everything the refresher sends to Google News (news.google.com), its feeds and the links it
 resolves (services/links), goes through one gate (`gate`):
 - one pace: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random
-  (a person's clicks aren't a clock's ticks), feeds and links taking turns;
+  (a person's clicks aren't a clock's ticks), feeds and links taking turns (the link resolver also
+  rests between links, services/links);
 - one pause: a 429/503 to either pauses both (Retry-After, or 10 min doubling up to 2 h), its
   strikes forgotten only after FORGIVE_AFTER answers in a row; kept in Redis for a restart;
 - quiet minutes: closed for GOOGLE_QUIET_MINUTES after every hour and half hour;

@@ -2,7 +2,8 @@
 Headline links: a feed's link can point at an aggregator (Google News) rather than the publisher.
 Each refresh phase replaces every Google link whose publisher's link is known (apply_resolved). The
 main views leave the others waiting for the resolver (run), which resolves them in the background,
-one at a time, the newest first, at the pace of Google's gate (services/google.py). A link left
+one at a time, the newest first, through Google's gate (services/google.py), resting
+GOOGLE_LINK_REST_SECONDS after each so the feeds go first. A link left
 waiting is the publisher's from the next refresh after the resolver reaches it; until then it stays
 Google's, which still leads to the article. The topic tabs keep Google's for the links not known.
 
@@ -13,12 +14,14 @@ Google until it refused, about 2.5 times an hour, pausing its feeds as well.
 """
 
 import asyncio
+import random
 from typing import Dict, List
 
 import httpx
 import redis.asyncio as aioredis
 import structlog
 
+from config import settings
 from services import google
 from services.links.google_news import RESOLVED_URL_PREFIX, resolve_link
 
@@ -71,6 +74,8 @@ async def resolve_waiting(client: httpx.AsyncClient, redis_client: aioredis.Redi
         del _waiting[link]
         if await resolve_link(client, redis_client, link) != link:
             done += 1
+        if _waiting:  # Feeds take their turns meanwhile
+            await asyncio.sleep(random.uniform(settings.GOOGLE_LINK_REST_SECONDS, settings.GOOGLE_LINK_REST_MAX_SECONDS))
     google.gate.counts["resolved"] += done
     return done
 

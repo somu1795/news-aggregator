@@ -3,6 +3,7 @@ Tests for link resolution order: the custom resolver is always primary, and the
 fallback runs only when the custom resolver's result is still a Google URL.
 """
 
+import asyncio
 import json
 
 import httpx
@@ -12,6 +13,7 @@ from structlog.testing import capture_logs
 
 from config import settings
 from services import google, links
+from services.feeds.poller import FeedPoller
 from services.google import is_google_link
 from services.links.google_news import RESOLVED_URL_PREFIX, decode_with_signature, resolve_link
 
@@ -203,7 +205,7 @@ async def test_requests_to_google_are_spaced_out(mock_redis, monkeypatch):
         await links.apply_resolved(mock_redis, headlines, resolve_rest=True)
         assert await links.resolve_waiting(client, mock_redis) == 4
     assert len(started) == 4 and all(b - a >= 0.045 for a, b in zip(started, started[1:])), started
-    assert drawn and set(drawn) == {(0.05, 0.2)}
+    assert drawn.count((0.05, 0.2)) == len(started)  # Each request's gap drawn (the resolver's rests are 0 here)
 
 
 @respx.mock
@@ -278,8 +280,50 @@ def test_a_cycles_usual_requests_to_google_fit_the_cycle_even_at_the_longest_gap
     defaults = Settings.model_fields
     gap, longest = defaults["GOOGLE_GAP_SECONDS"].default, defaults["GOOGLE_GAP_MAX_SECONDS"].default
     assert 1.0 <= gap < longest  # Faster bursts got Google's 429s, which then repeated every time a pause ended (Dec 2026)
-    # ~24 feed requests and ~16 new links (2 requests each) a cycle: the gate keeps up with them
-    assert (24 + 2 * 16) * longest <= defaults["REFRESH_INTERVAL_SECONDS"].default
+    # ~24 feed requests and ~8 new links (2 requests each) a cycle: the gate keeps up with them
+    assert (24 + 2 * 8) * longest <= defaults["REFRESH_INTERVAL_SECONDS"].default
+
+
+def test_the_resolvers_rest_still_keeps_up_with_the_main_views_new_links():
+    from config import Settings
+    defaults = Settings.model_fields
+    rest, longest = defaults["GOOGLE_LINK_REST_SECONDS"].default, defaults["GOOGLE_LINK_REST_MAX_SECONDS"].default
+    assert rest < longest
+    open_share = 1 - 2 * defaults["GOOGLE_QUIET_MINUTES"].default / 60
+    # ~100 new Google links an hour in the main views (Dec 6, 2026), with room for a backlog after a pause
+    assert 3600 / ((rest + longest) / 2) * open_share >= 120
+    # Google refused after 100-125 requests at ~16 a minute, most of them the resolver's (Dec 6, 2026): it
+    # now sends at most half that (2 requests a link)
+    assert 2 * 60 / rest <= 8
+
+
+@respx.mock
+async def test_the_resolver_rests_between_links_so_feeds_go_first(mock_redis, monkeypatch):
+    """All three refusals in the hour after only the main views' links were resolved were article pages (Dec 6, 2026)."""
+    monkeypatch.setattr(settings, "GOOGLE_LINK_REST_SECONDS", 0.2)
+    monkeypatch.setattr(settings, "GOOGLE_LINK_REST_MAX_SECONDS", 0.2)
+    asked, first_link = [], asyncio.Event()
+
+    def article(request):
+        asked.append(request.url.path.rsplit("/", 1)[-1])
+        first_link.set()
+        return httpx.Response(302, headers={"Location": f"{PUBLISHER_URL}/{asked[-1]}"})
+
+    def feed(request):
+        asked.append("feed")
+        return httpx.Response(200, content=b"<rss><channel></channel></rss>")
+    respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(side_effect=article)
+    respx.get("https://news.google.com/rss/feed").mock(side_effect=feed)
+    respx.get(url__regex=rf"{PUBLISHER_URL}/.*").mock(return_value=httpx.Response(200))
+    headlines = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in (1, 2)]
+
+    async with httpx.AsyncClient() as client:
+        await links.apply_resolved(mock_redis, headlines, resolve_rest=True)
+        resolver = asyncio.create_task(links.resolve_waiting(client, mock_redis))
+        await first_link.wait()
+        await FeedPoller(mock_redis, gates=[google.gate]).fetch(client, "Google News X", "https://news.google.com/rss/feed")
+        assert await resolver == 2
+    assert asked == ["CBMi2", "feed", "CBMi1"]
 
 
 PAGE_WITH_PAYLOAD = '<html><body><c-wiz data-p="%.@.1,2,3,4,5,6,7,8]"></c-wiz></body></html>'

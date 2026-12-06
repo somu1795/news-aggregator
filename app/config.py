@@ -88,11 +88,16 @@ class Settings(BaseSettings):
     # Everything sent to Google News, feeds and links, goes through one gate (services/google.py), at
     # one pace: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random
     # (a person's clicks aren't a clock's ticks). A 5-minute cycle sends ~24 feed requests (the 18
-    # front pages, a sixth of the topic sections) and ~16 new links come (~190 an hour, 2 requests
-    # each): ~56 requests, ~200 s at 2-5 s apart, leaving time to resolve a backlog. At 0.05 s apart
+    # front pages, a sixth of the topic sections) and ~8 new main-view links come (~100 an hour, 2 requests
+    # each): ~40 requests, ~140 s at 2-5 s apart. At 0.05 s apart
     # Google answered 429 within seconds of every pause ending (Dec 2026).
     GOOGLE_GAP_SECONDS: float = 2.0
     GOOGLE_GAP_MAX_SECONDS: float = 5.0
+    # The link resolver rests this long (drawn at random) after each link, so feeds go first: at the gate's
+    # pace it asked ~16 times a minute until Google refused, 100-125 requests after each pause, all three
+    # refusals in an hour its article pages (Dec 6, 2026). ~130 links an hour, for the main views' ~100.
+    GOOGLE_LINK_REST_SECONDS: float = 15.0
+    GOOGLE_LINK_REST_MAX_SECONDS: float = 30.0
     # Google is left alone this many minutes after every hour and half hour: from Dec 5, 2026 it
     # refused the first cycle after each, after 3 or 4 requests, though 22 had passed 5 minutes
     # before. 5 skips one 5-minute cycle each time; 0 never skips
