@@ -9,7 +9,8 @@ resolves (services/links), goes through one gate (`gate`):
 - one identity: what Chrome sends (the headers here; its TLS and HTTP/2, services/chrome_transport.py),
   and Google's cookies, kept in Redis so a restarted refresher is the same visitor;
 - an hourly line in the log ("Google, the past hour"): requests by kind, new pauses, links resolved
-  and still waiting.
+  and still waiting; and each refusal's request, how far into the refresh cycle it came, and how many
+  answers Google gave since its last refusal.
 
 Until Dec 2026 feeds and link resolution each had their own pause and pace: Google saw two streams
 interleaved, and refused one about a minute after the other had been told to slow down (in about half
@@ -65,11 +66,17 @@ class Gate:
         self.limits = HostLimits("google", forgive_after=FORGIVE_AFTER)
         self.counts: Counter = Counter()  # Since the last report
         self.reported = time.monotonic()
+        self.cycle_started: Optional[float] = None  # When the refresh cycle under way started (time.monotonic())
+        self.answers = 0  # Google's answers since it last refused
         # What a feed request sends (services/feeds/poller.py): Chrome opening the feed's address
         self.headers = PAGE_HEADERS
 
     def paused(self) -> bool:
         return self.limits.paused(HOST) or quiet()
+
+    def start_cycle(self) -> None:
+        """Notes that a refresh cycle starts, for the refusal log's `into_cycle`."""
+        self.cycle_started = time.monotonic()
 
     async def turn(self, kind: str) -> bool:
         """Waits for the next request's turn ("feed" or "link"); False, and nothing to send, if Google is paused."""
@@ -94,9 +101,13 @@ class Gate:
             if not already:
                 self.counts["pauses"] += 1
                 self.counts["paused_minutes"] += round(seconds / 60)
+            into_cycle = None if self.cycle_started is None else round(time.monotonic() - self.cycle_started)
             logger.warning("Google asked us to slow down, pausing everything sent to it", status=response.status_code,
-                           seconds=round(seconds), **about)
+                           seconds=round(seconds), asked=f"{response.request.method} {response.request.url.path[:60]}",
+                           into_cycle=into_cycle, answers_before=self.answers, **about)
+            self.answers = 0
             return True
+        self.answers += 1
         self.limits.answered(HOST)
         return False
 

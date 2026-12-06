@@ -284,6 +284,7 @@ async def run() -> None:
             await wait_for_next_cycle(redis_client, first)
         while True:
             started = time.monotonic()
+            google.gate.start_cycle()
             await note_cycle_start(redis_client)
             try:
                 await asyncio.wait_for(

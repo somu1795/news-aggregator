@@ -277,6 +277,30 @@ def test_googles_strikes_are_forgotten_only_after_many_answers(monkeypatch):
         2 * settings.FEED_BACKOFF_SECONDS, abs=1)
 
 
+
+def test_a_google_refusal_says_what_was_refused_and_when(monkeypatch):
+    """Most refusals came in a cycle's first seconds (Dec 6, 2026); the log didn't say which request, or after how many answers."""
+    answered = httpx.Response(200, request=httpx.Request("GET", GOOGLE_FEED))
+    refused = httpx.Response(429, request=httpx.Request("POST", "https://news.google.com/_/DotsSplashUi/data/batchexecute?rpcids=Fbv4je"))
+    monkeypatch.setattr(google, "time", poller_module.time)
+    google.gate.start_cycle()
+    for _ in range(3):
+        google.gate.answer(answered)
+    advance(monkeypatch, 12)
+    monkeypatch.setattr(google, "time", poller_module.time)  # One clock for the gate and its pause
+    with capture_logs() as logs:
+        google.gate.answer(refused)
+    refusal = next(log for log in logs if log["event"].startswith("Google asked us to slow down"))
+    assert refusal["asked"] == "POST /_/DotsSplashUi/data/batchexecute"
+    assert refusal["into_cycle"] == 12
+    assert refusal["answers_before"] == 3
+    google.gate.answer(refused)  # Answered after the pause began: the count starts again from the refusal
+    advance(monkeypatch, settings.FEED_BACKOFF_SECONDS + 1)
+    google.gate.answer(answered)
+    with capture_logs() as logs:
+        google.gate.answer(refused)
+    assert logs[0]["answers_before"] == 1
+
 @respx.mock
 async def test_google_feeds_and_links_take_turns_at_one_pace(mock_redis, monkeypatch):
     monkeypatch.setattr(settings, "GOOGLE_GAP_SECONDS", 0.05)
