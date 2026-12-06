@@ -4,19 +4,33 @@ settings (curl_cffi, impersonating Chrome). Headers alone don't make a browser: 
 tell Python's TLS and HTTP/2 from Chrome's before it reads one. Google refused our link and
 feed requests about twice an hour with Chrome's headers (Dec 2026).
 
-An httpx transport, mounted for Google's host only (safe_fetch.public_client `as_chrome`):
-the client still sets the headers, keeps the cookies and follows redirects, so a hop to a
-publisher goes through the public-only transport like any other request.
+An httpx transport, mounted for Google's host only (safe_fetch.public_client `as_chrome`): the
+client still sets the headers (services/google.py, all of them: curl adds none of its own, whose
+Chrome version differed from ours), keeps the cookies, decodes the answer and follows redirects,
+so a hop to a publisher goes through the public-only transport like any other request. The
+headers go out in Chrome's order.
 """
 
 import httpx
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.errors import RequestsError
 
-# Set by curl for the connection it makes, as Chrome would: the client's would be wrong or duplicated
-_CURLS_OWN = {"host", "connection", "accept-encoding", "content-length", "transfer-encoding", "keep-alive"}
-# curl has already decoded the body
-_DECODED = {"content-encoding", "content-length", "transfer-encoding"}
+# Set by curl for the connection it makes: the client's would be wrong or duplicated
+_CURLS_OWN = {"host", "connection", "content-length", "transfer-encoding", "keep-alive"}
+# Chrome's order (a page, and a page's own request); others go after the cookie, as its conditional headers do
+_CHROME_ORDER = ["sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "upgrade-insecure-requests", "x-same-domain",
+                 "user-agent", "content-type", "accept", "origin", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-user",
+                 "sec-fetch-dest", "referer", "accept-encoding", "accept-language", "cookie"]
+_LAST = "priority"
+
+
+def _in_chromes_order(headers: httpx.Headers) -> list:
+    def place(name: str) -> int:
+        if name == _LAST:
+            return len(_CHROME_ORDER) + 1
+        return _CHROME_ORDER.index(name) if name in _CHROME_ORDER else len(_CHROME_ORDER)
+    named = [(k.lower(), v) for k, v in headers.multi_items() if k.lower() not in _CURLS_OWN]
+    return sorted(named, key=lambda header: place(header[0]))  # Stable: equals keep the client's order
 
 
 class ChromeTransport(httpx.AsyncBaseTransport):
@@ -26,19 +40,19 @@ class ChromeTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if self._session is None:
             # discard_cookies: the client's cookie jar is the only one, sent in its Cookie header
-            self._session = AsyncSession(impersonate="chrome", discard_cookies=True)
+            self._session = AsyncSession(impersonate="chrome", default_headers=False, discard_cookies=True)
         timeout = request.extensions.get("timeout", {}).get("read")
         try:
             answer = await self._session.request(
-                request.method, str(request.url),
-                headers=[(k, v) for k, v in request.headers.multi_items() if k.lower() not in _CURLS_OWN],
+                request.method, str(request.url), headers=_in_chromes_order(request.headers),
                 data=await request.aread() or None, allow_redirects=False, timeout=timeout,
+                accept_encoding=None,  # The client's accept-encoding, in its place; the client decodes the answer
             )
         except RequestsError as e:
             raise httpx.TransportError(str(e), request=request) from e
         return httpx.Response(
             answer.status_code, request=request, content=answer.content,
-            headers=[(k, v) for k, v in answer.headers.multi_items() if k.lower() not in _DECODED],
+            headers=[(k, v) for k, v in answer.headers.multi_items() if k.lower() != "transfer-encoding"],
         )
 
     async def aclose(self) -> None:

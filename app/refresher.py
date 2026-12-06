@@ -2,7 +2,8 @@
 Background headline refresher.
 
 Runs as its own container (a single replica). Every REFRESH_INTERVAL_SECONDS
-it fetches all feeds, resolves links, and publishes one snapshot per view
+it fetches all feeds, puts in the publishers' links resolved so far (the
+resolver works through the rest in the background: services/links), and publishes one snapshot per view
 ("all" and each region) to Redis at snapshot_key(view). Then, as a second
 phase, it has the tagger tag every headline and publishes one snapshot per
 region (and "all") per topic. The API only ever reads those snapshots, so
@@ -36,7 +37,7 @@ from models import APIResponse
 from services import archive_index
 from services.archive import apply_story_moves, archive, last_story_move, set_stories, without_story
 from services.feeds.poller import FeedPoller
-from services.links import google_news
+from services import google, links
 from services.heatmap_stream import publish_new
 from services.views.main_views import get_fresh_views
 from services.views.top_turnover import turn_over
@@ -267,13 +268,16 @@ async def run() -> None:
     limits = httpx.Limits(max_connections=50, max_keepalive_connections=20)
     # Feeds, publishers and icons are other people's servers: public addresses only, but for the tagger
     # Google, which refused Python's own connection, is asked as Chrome (feeds and links: services.chrome_transport)
-    async with public_client([settings.TAGGER_URL], limits=limits, as_chrome=["news.google.com"],
+    async with public_client([settings.TAGGER_URL], limits=limits, as_chrome=[google.HOST],
                              timeout=settings.REQUEST_TIMEOUT) as http_client:
         logger.info("Refresher started", interval=settings.REFRESH_INTERVAL_SECONDS)
-        poller = FeedPoller(redis_client)  # What it remembers about each feed and host, for the refresher's whole life
+        # What it remembers about each feed and host, for the refresher's whole life; Google's feeds through its gate
+        poller = FeedPoller(redis_client, gates=[google.gate])
         await poller.restore(redis_client)  # Pauses hosts asked for before a restart
-        await google_news.restore_pause(redis_client)
-        await google_news.restore_cookies(http_client, redis_client)  # The same visitor to Google as before
+        await google.gate.restore(redis_client)
+        await google.restore_cookies(http_client, redis_client)  # The same visitor to Google as before
+        # Google links, resolved in the background (kept referenced, or the task could be collected)
+        resolver = asyncio.create_task(links.run(http_client, redis_client))
         first = await until_first_cycle(redis_client)
         if first:
             logger.info("Waiting for the cycle the last run had due", seconds=round(first))
@@ -289,6 +293,7 @@ async def run() -> None:
                 logger.error("Refresh timed out, keeping previous snapshot", timeout=settings.REFRESH_TIMEOUT_SECONDS)
             except Exception as e:
                 logger.error("Refresh failed, keeping previous snapshot", error=str(e), exc_info=True)
+            google.gate.report(waiting=links.waiting())
             # From the cycle's start: snapshots say they expire REFRESH_INTERVAL_SECONDS after they're made
             await wait_for_next_cycle(redis_client, until_next_cycle(started, time.monotonic()))
 

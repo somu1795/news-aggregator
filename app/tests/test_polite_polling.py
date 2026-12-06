@@ -1,5 +1,6 @@
 """Tests for polite feed polling: conditional requests, per-feed intervals, host backoff."""
 
+import asyncio
 import json
 import time
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ import pytest
 import respx
 
 from config import settings
+from services import google, links
 from services.feeds import poller as poller_module
 from services.feeds import status
 from services.feeds.poller import FeedPoller, HostLimits
@@ -245,18 +247,66 @@ def test_a_host_that_must_answer_several_times_keeps_its_strikes_until_it_has(mo
     assert "outlet.example" not in limits.backoff  # Three in a row: forgotten
 
 
-def test_google_news_feeds_must_answer_many_times_before_their_strikes_are_forgotten(poller, monkeypatch):
-    """Google let a feed or two through after each pause, then refused again, so the pauses kept restarting at 10 min (Dec 2026)."""
-    for host in ("news.google.com", "outlet.example"):
-        poller.back_off(host, httpx.Response(429))
+GOOGLE_FEED = "https://news.google.com/rss/x"
+
+
+@respx.mock
+async def test_a_google_feed_refused_pauses_link_resolution_too(mock_redis, monkeypatch):
+    """One pause for everything sent to Google: told to slow down, the links kept knocking and were refused a minute later (Dec 2026)."""
+    respx.get(GOOGLE_FEED).mock(return_value=httpx.Response(429))
+    link = respx.get("https://news.google.com/rss/articles/CBMi1")
+    poller = FeedPoller(mock_redis, gates=[google.gate])
+    async with httpx.AsyncClient() as client:
+        await poller.fetch(client, "Google News X", GOOGLE_FEED)
+        await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/CBMi1", "published": 1}], "main")
+        assert await links.resolve_waiting(client, mock_redis) == 0
+    assert google.gate.paused() and not link.called
+    assert "news.google.com" not in poller.backoff  # The gate's pause, not the poller's own
+
+
+def test_googles_strikes_are_forgotten_only_after_many_answers(monkeypatch):
+    """Google let a request or two through after each pause, then refused again, so the pauses kept restarting at 10 min (Dec 2026)."""
+    refused = httpx.Response(429, request=httpx.Request("GET", GOOGLE_FEED))
+    answered = httpx.Response(200, request=httpx.Request("GET", GOOGLE_FEED))
+    google.gate.answer(refused)
     advance(monkeypatch, settings.FEED_BACKOFF_SECONDS + 1)
-    for host in ("news.google.com", "outlet.example"):
-        poller.answered(host)
-    assert "outlet.example" not in poller.backoff  # Other hosts: forgotten at their first answer
-    assert poller.backoff["news.google.com"].strikes == 1
-    poller.back_off("news.google.com", httpx.Response(429))  # The second strike, twice as long
-    assert poller.backoff["news.google.com"].until - poller_module.time.monotonic() == pytest.approx(
+    for _ in range(google.FORGIVE_AFTER - 1):
+        google.gate.answer(answered)
+    google.gate.answer(refused)  # The second strike, twice as long
+    assert google.gate.limits.backoff["news.google.com"].until - poller_module.time.monotonic() == pytest.approx(
         2 * settings.FEED_BACKOFF_SECONDS, abs=1)
+
+
+@respx.mock
+async def test_google_feeds_and_links_take_turns_at_one_pace(mock_redis, monkeypatch):
+    monkeypatch.setattr(settings, "GOOGLE_GAP_SECONDS", 0.05)
+    monkeypatch.setattr(settings, "GOOGLE_GAP_MAX_SECONDS", 0.05)
+    started = []
+
+    def answer(request):
+        started.append(time.monotonic())
+        if "/articles/" in request.url.path:
+            return httpx.Response(302, headers={"Location": "https://publisher.example/a"})
+        return httpx.Response(200, content=rss("g"))
+    respx.get(url__startswith="https://news.google.com/").mock(side_effect=answer)
+    respx.get("https://publisher.example/a").mock(return_value=httpx.Response(200))
+    poller = FeedPoller(mock_redis, gates=[google.gate])
+    feeds = [SimpleNamespace(name=f"Google {i}", url=f"https://news.google.com/rss/{i}") for i in range(2)]
+    async with httpx.AsyncClient() as client:
+        await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/CBMi1", "published": 1}], "main")
+        await asyncio.gather(poller.fetch_all(client, feeds), links.resolve_waiting(client, mock_redis))
+    started.sort()
+    assert len(started) == 3 and all(b - a >= 0.045 for a, b in zip(started, started[1:])), started
+
+
+@respx.mock
+async def test_a_google_feed_is_asked_as_chrome_opening_it(mock_redis):
+    route = respx.get(GOOGLE_FEED).mock(return_value=httpx.Response(200, content=rss("g")))
+    async with httpx.AsyncClient() as client:
+        await FeedPoller(mock_redis, gates=[google.gate]).fetch(client, "Google News X", GOOGLE_FEED)
+    asked = route.calls.last.request.headers
+    assert asked["user-agent"] == settings.BROWSER_USER_AGENT and asked["sec-fetch-mode"] == "navigate"
+    assert asked["accept-language"] == "en-US,en;q=0.9"  # As its links are asked: one visitor, not two
 
 
 @respx.mock
@@ -347,27 +397,28 @@ async def test_topic_feeds_are_asked_a_slice_a_cycle_each_hosts_spread_over_the_
 
 
 def at_minute(monkeypatch, minute):
-    """Sets the poller's wall clock to that minute past the hour (its monotonic clock keeps running)."""
+    """Sets Google's gate's wall clock to that minute past the hour (its monotonic clock keeps running)."""
     wall = (time.time() // 3600) * 3600 + minute * 60
-    monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=time.monotonic, time=lambda: wall))
+    monkeypatch.setattr(google, "time", SimpleNamespace(monotonic=time.monotonic, time=lambda: wall))
 
 
 # Google refused the first cycle after every hour and half hour, after 3 requests, though 22 had passed 5 min
 # before (Dec 6, 2026): Google is left alone then, its feeds asked the cycle after, as after a pause
 @respx.mock
-async def test_google_is_left_alone_just_after_the_hour_and_half_hour(poller, monkeypatch):
+async def test_google_is_left_alone_just_after_the_hour_and_half_hour(mock_redis, monkeypatch):
     monkeypatch.setattr(settings, "GOOGLE_QUIET_MINUTES", 5)
-    google = respx.get("https://news.google.com/rss/x").mock(return_value=httpx.Response(200, content=rss("g")))
+    poller = FeedPoller(mock_redis, gates=[google.gate])
+    google_feed = respx.get("https://news.google.com/rss/x").mock(return_value=httpx.Response(200, content=rss("g")))
     respx.get(FEED).mock(return_value=httpx.Response(200, content=rss("a")))
     catalog = SimpleNamespace(topic_feeds=[SimpleNamespace(name="Google Sports", url="https://news.google.com/rss/x"),
                                            SimpleNamespace(name="Outlet Sports", url=FEED)])
     async with httpx.AsyncClient() as client:
         at_minute(monkeypatch, 31)
         results = await poller.fetch_topic_feeds(client, catalog)
-        assert google.call_count == 0 and results["Outlet Sports"]  # Other hosts are asked as usual
+        assert google_feed.call_count == 0 and results["Outlet Sports"]  # Other hosts are asked as usual
         at_minute(monkeypatch, 36)
         results = await poller.fetch_topic_feeds(client, catalog)
-    assert google.call_count == 1 and results["Google Sports"]
+    assert google_feed.call_count == 1 and results["Google Sports"]
 
 
 @respx.mock

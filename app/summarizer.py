@@ -71,6 +71,7 @@ from config import settings
 from keys import article_text_key, snapshot_key, subject_key, summary_key, topic_check_key, topic_checks_pending_key
 from logging_config import configure_logging
 from services.redis_client import create_redis_client
+from services.google import is_google_link
 from services.safe_fetch import public_client
 from services.summaries.llm import LLMUnavailable, check_llm, same_story, subject, summarize, topic_check
 from services.summaries.reading import ArticleUnusable, fetch_text
@@ -92,7 +93,11 @@ _llm_failures: Tally = Tally()  # By link
 
 
 async def top_items(redis_client: aioredis.Redis) -> List[dict]:
-    """The first SUMMARY_TOP_N items of every published view, main views first, by position; unique links."""
+    """
+    The first SUMMARY_TOP_N items of every published view, main views first, by position; unique links.
+    Not those still with Google's link: the refresher puts in the publisher's soon (services/links), and
+    the summarizer never asks Google (services/google.py paces everything sent to it).
+    """
     catalog = get_catalog()
     views = catalog.view_ids + catalog.topic_view_ids
     snapshots = await redis_client.mget([snapshot_key(view) for view in views])
@@ -102,7 +107,7 @@ async def top_items(redis_client: aioredis.Redis) -> List[dict]:
     for group in (main, topics):
         for rank in range(settings.SUMMARY_TOP_N):
             for view_items in group:
-                if rank < len(view_items):
+                if rank < len(view_items) and not is_google_link(view_items[rank]["link"]):
                     items.setdefault(view_items[rank]["link"], view_items[rank])
     return list(items.values())
 

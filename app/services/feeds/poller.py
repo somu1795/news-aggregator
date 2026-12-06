@@ -14,7 +14,7 @@ import random
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 from urllib.parse import urlparse
 
 import httpx
@@ -98,34 +98,20 @@ def _schedule(state: _FeedState, changed: bool) -> None:
     state.next_fetch = time.monotonic() + state.interval - settings.REFRESH_INTERVAL_SECONDS / 4
 
 
-# Google let a request or two through after each pause, then refused again (its links, Dec 2026, then its
-# feeds): forgiven after one answer, its pauses kept restarting at 10 min. Forgiven after about a refresh's
-# worth of answers, they keep doubling.
-GOOGLE_FORGIVE_AFTER = 50
-GOOGLE_HOST = "news.google.com"
-
-
-def google_quiet() -> bool:
-    """Whether it's the first GOOGLE_QUIET_MINUTES after an hour or half hour, when Google is left alone."""
-    return time.time() // 60 % 30 < settings.GOOGLE_QUIET_MINUTES
-
-
 class HostLimits:
     """
     Being polite to hosts: requests to one start at least a gap apart (take_turn), and one that
     answers 429/503 is paused (back_off: its Retry-After, or 10 min doubling up to 2 h), its
-    strikes forgotten once it answers `forgive_after` times in a row after the pause (answered): a number
-    for every host, or by host (1 for the others). Google's host also counts as paused for the first
-    GOOGLE_QUIET_MINUTES after every hour and half hour (google_quiet).
+    strikes forgotten once it answers `forgive_after` times in a row after the pause (answered).
 
     Pauses and strikes are also kept in Redis (remember, restore), under a scope of their own
-    (the feeds', link resolution's), so a restarted refresher doesn't ask a host that is still
+    (the feeds', Google's: services/google.py), so a restarted refresher doesn't ask a host that is still
     paused: forgetting it asked Google again 13 s before its pause ended, and drew another 429.
     Memory stays the authority; Redis is written only when a host's pause changes, and if it's
     unavailable a restart just starts without the pauses, as before.
     """
 
-    def __init__(self, scope: str = "feeds", forgive_after: int | Dict[str, int] = 1):
+    def __init__(self, scope: str = "feeds", forgive_after: int = 1):
         self.scope = scope
         self.forgive_after = forgive_after
         self.backoff: Dict[str, _HostBackoff] = {}  # By host
@@ -133,7 +119,7 @@ class HostLimits:
         self.saved: Dict[str, Optional[tuple]] = {}  # By host: its pause as last written to Redis
 
     def paused(self, host: str) -> bool:
-        return time.monotonic() < self.backoff.get(host, _HostBackoff()).until or (host == GOOGLE_HOST and google_quiet())
+        return time.monotonic() < self.backoff.get(host, _HostBackoff()).until
 
     async def take_turn(self, host: str, gap: float) -> None:
         """Waits until this host's next request may start, and books the one after."""
@@ -169,8 +155,7 @@ class HostLimits:
         if state is None or self.paused(host):
             return
         state.answers += 1
-        needed = self.forgive_after if isinstance(self.forgive_after, int) else self.forgive_after.get(host, 1)
-        if state.answers >= needed:
+        if state.answers >= self.forgive_after:
             self.backoff.pop(host)
 
     async def remember(self, redis_client: aioredis.Redis, host: str) -> None:
@@ -222,9 +207,11 @@ class FeedPoller(HostLimits):
     summarizer's copy is kept apart); if Redis is unavailable, a restart starts afresh, as before.
     """
 
-    def __init__(self, redis_client: Optional[aioredis.Redis] = None):
-        super().__init__("feeds", forgive_after={GOOGLE_HOST: GOOGLE_FORGIVE_AFTER})
+    def __init__(self, redis_client: Optional[aioredis.Redis] = None, gates: Iterable = ()):
+        super().__init__("feeds")
         self.redis = redis_client
+        # Hosts asked only through a gate of their own (services/google.py): its pace, pause and headers, not ours
+        self.gates = {gate.host: gate for gate in gates}
         self.feeds: Dict[str, _FeedState] = {}  # By feed URL
         self.dirty: set = set()  # Feeds asked since their state was last saved
         # The topic feeds' batch: {"at": when it began (monotonic time), "done": its slices asked,
@@ -239,7 +226,7 @@ class FeedPoller(HostLimits):
           in between, its last headlines are reused without a request;
         - conditional requests (ETag / Last-Modified): an unchanged feed answers 304;
         - requests start after a small random delay, and FEED_HOST_GAP_SECONDS apart on
-          one host, so they don't all go out at once;
+          one host, so they don't all go out at once (a host with a gate: at its pace);
         - a 429 or 503 pauses every feed on that host (Retry-After, or a doubling
           backoff), with no retries, and stops those still waiting their turn; network
           errors and other 5xx are retried with backoff (each retry waits its turn too),
@@ -251,28 +238,19 @@ class FeedPoller(HostLimits):
         """
         state = self.feeds.setdefault(url, _FeedState())
         host = urlparse(url).hostname or ""
-        if self.paused(host) or time.monotonic() < state.next_fetch:
+        if self._paused(host) or time.monotonic() < state.next_fetch:
             return state.items
         self.dirty.add(url)
         await asyncio.sleep(random.uniform(0, settings.FEED_JITTER_SECONDS))
         for attempt in range(settings.FETCH_RETRIES):
-            await self.take_turn(host, settings.FEED_HOST_GAP_SECONDS)
-            if self.paused(host):  # Told to slow down while waiting
+            if not await self._turn(host):  # Told to slow down while waiting
                 return state.items
             try:
                 response = await self._ask(client, source_name, url, state, host)
                 if response is None:  # Told to slow down while waiting to ask again
                     return state.items
-                if response.status_code in (429, 503):
-                    seconds = self.back_off(host, response)
-                    logger.warning("Feed host asked us to slow down, pausing it", source=source_name, host=host,
-                                   status=response.status_code, seconds=round(seconds))
-                    if self.redis:
-                        await self.remember(self.redis, host)
+                if await self._slowed_down(host, response, source_name):
                     return state.items
-                self.answered(host)
-                if self.redis:
-                    await self.remember(self.redis, host)  # Only writes if that forgot a pause
                 if response.status_code == 304:
                     state.answered_at, state.error = time.time(), None
                     _schedule(state, changed=False)
@@ -301,7 +279,7 @@ class FeedPoller(HostLimits):
                         exc_info=True,
                     )
                     return state.items
-        known = {h["title"] for h in state.items}  # By title: links are rewritten once resolved (services.links.resolve_links)
+        known = {h["title"] for h in state.items}  # By title: links are rewritten once resolved (services.links.apply_resolved)
         changed = not state.items or any(h["title"] not in known for h in headlines)
         state.items = headlines
         state.etag = response.headers.get("etag")
@@ -322,24 +300,58 @@ class FeedPoller(HostLimits):
         keeps to that one. Sites' bot rules differ and change: since Nov 23, 2026 the Guardian refuses a
         client calling itself Chrome without being one (403; over HTTP/2 an error httpx reports as a
         protocol error) and Hacker News answers it 419, while Balkan Insight and Colombia One refuse a
-        plain client. None if the host is paused while this waits its turn to ask again.
+        plain client. None if the host is paused while this waits its turn to ask again. A host with a
+        gate is asked once, as its gate says.
         """
+        if host in self.gates:
+            return await self._get(client, url, state, host)
         try:
-            response = await self._get(client, url, state)
+            response = await self._get(client, url, state, host)
             if not _refused(response.status_code):
                 return response
         except httpx.ProtocolError:
             pass
         state.plain = not state.plain
         logger.info("Feed asked as another client", source=source_name, plain=state.plain)
-        await self.take_turn(host, settings.FEED_HOST_GAP_SECONDS)
-        if self.paused(host):
+        if not await self._turn(host):
             return None
-        return await self._get(client, url, state)
+        return await self._get(client, url, state, host)
 
-    @staticmethod
-    async def _get(client: httpx.AsyncClient, url: str, state: _FeedState) -> httpx.Response:
-        headers = {k: v for k, v in _FEED_HEADERS.items() if not (state.plain and k == "User-Agent")}
+    def _paused(self, host: str) -> bool:
+        gate = self.gates.get(host)
+        return gate.paused() if gate else self.paused(host)
+
+    async def _turn(self, host: str) -> bool:
+        """Waits for the next request to this host's turn; False if it's paused meanwhile."""
+        gate = self.gates.get(host)
+        if gate:
+            return await gate.turn("feed")
+        await self.take_turn(host, settings.FEED_HOST_GAP_SECONDS)
+        return not self.paused(host)
+
+    async def _slowed_down(self, host: str, response: httpx.Response, source_name: str) -> bool:
+        """Notes a host's answer: True if it asked us to slow down (429/503), pausing it (or its gate)."""
+        gate = self.gates.get(host)
+        if gate:
+            refused = gate.answer(response, source=source_name)
+            if self.redis:
+                await gate.remember(self.redis)
+            return refused
+        if response.status_code in (429, 503):
+            seconds = self.back_off(host, response)
+            logger.warning("Feed host asked us to slow down, pausing it", source=source_name, host=host,
+                           status=response.status_code, seconds=round(seconds))
+            refused = True
+        else:
+            self.answered(host)
+            refused = False
+        if self.redis:
+            await self.remember(self.redis, host)  # Only writes if the pause changed
+        return refused
+
+    async def _get(self, client: httpx.AsyncClient, url: str, state: _FeedState, host: str) -> httpx.Response:
+        gate = self.gates.get(host)
+        headers = dict(gate.headers) if gate else {k: v for k, v in _FEED_HEADERS.items() if not (state.plain and k == "User-Agent")}
         if state.etag:
             headers["If-None-Match"] = state.etag
         if state.last_modified:
@@ -480,4 +492,4 @@ class FeedPoller(HostLimits):
 
     def _missed(self, sources: List[NewsSource | TopicSource], results: Dict[str, List[Dict]]) -> set:
         """The feeds that came back empty because their host is paused."""
-        return {s.name for s in sources if not results[s.name] and self.paused(urlparse(s.url).hostname or "")}
+        return {s.name for s in sources if not results[s.name] and self._paused(urlparse(s.url).hostname or "")}

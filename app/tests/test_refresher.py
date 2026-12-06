@@ -20,7 +20,7 @@ from config import settings
 from keys import snapshot_key, subject_key, topic_check_key, topic_checks_pending_key
 import refresher
 from refresher import refresh_once, sync_stories, until_next_cycle, write_search_index
-from services import archive, archive_index, heatmap_stream
+from services import archive, archive_index, heatmap_stream, links
 
 CATALOG = Catalog(
     regions=[
@@ -92,9 +92,15 @@ async def refresh(redis, poller):
         return await refresh_once(http_client, redis, poller)
 
 
+async def resolve_and_refresh(redis, poller):
+    """The resolver at work between two refreshes (refresher.run starts it beside them), then the next refresh."""
+    async with httpx.AsyncClient() as http_client:
+        await links.resolve_waiting(http_client, redis)
+    return await refresh(redis, poller)
+
+
 @respx.mock
 async def test_refresh_publishes_every_view(mock_redis, poller, monkeypatch):
-    monkeypatch.setattr("services.links.settings.LINK_RESOLVE_BUDGET", 100)  # 60 new Google links at once (the budget: test_link_resolver)
     mock_feeds()
 
     assert await refresh(mock_redis, poller) == 3  # all, asia, europe
@@ -120,9 +126,12 @@ async def test_refresh_publishes_every_view(mock_redis, poller, monkeypatch):
     assert abs(sum(t.startswith(("in ", "asia.example")) for t in all_titles) - 8) <= 1
     assert abs(sum(t.startswith("gb ") for t in all_titles) - 8) <= 1
 
-    # Google links resolved (in every view), direct links and HN discussion links untouched
-    for view in (asia, europe, everything):
-        assert not any("news.google.com" in h["link"] for h in view["data"])
+    # Google links wait for the resolver, which works between refreshes; the next refresh has the publishers'.
+    # Direct links and HN discussion links are untouched
+    assert any("news.google.com" in h["link"] for h in asia["data"])
+    await resolve_and_refresh(mock_redis, poller)
+    for view in ("asia", "europe", ALL_VIEW):
+        assert not any("news.google.com" in h["link"] for h in (await read_view(mock_redis, view))["data"])
     hn = [h for h in everything["data"] if h["title"].startswith("hn.example")]
     assert hn[0]["link"].startswith("https://hn.example/") and hn[0]["comments"].startswith("https://news.ycombinator.com/item")
 
@@ -221,7 +230,6 @@ def strict_sport(topic_catalog, monkeypatch):
 
 @respx.mock
 async def test_topic_views_are_published(mock_redis, poller, topic_catalog, monkeypatch):
-    monkeypatch.setattr("services.links.settings.LINK_RESOLVE_BUDGET", 100)  # More new Google links at once than the budget
     tagger = respx.post(TAGGER).mock(side_effect=fake_tagger)
     assert await refresh(mock_redis, poller) == 3
 
@@ -233,7 +241,8 @@ async def test_topic_views_are_published(mock_redis, poller, topic_catalog, monk
     assert all(int(t.split()[-1]) % 3 == 0 for t in titles if not t.startswith("sports.example"))
     assert any(t.startswith("in ") for t in titles) and any(t.startswith("hn.example") for t in titles)
     assert not any(t.startswith("gb ") for t in titles)
-    assert not any("news.google.com" in h["link"] for h in asia_sport["data"])
+    await resolve_and_refresh(mock_redis, poller)
+    assert not any("news.google.com" in h["link"] for h in (await read_view(mock_redis, "asia:sport"))["data"])
 
     europe_sport = [h["title"] for h in (await read_view(mock_redis, "europe:sport"))["data"]]
     assert europe_sport and not any(t.startswith(("in ", "sports.example")) for t in europe_sport)
@@ -505,7 +514,7 @@ async def test_extras_are_spread_over_a_tab_s_first_headlines(mock_redis, poller
 
     for view in ("all", "asia", "europe"):
         top = (await read_view(mock_redis, view))["data"][:settings.TOP_POSITIONS]
-        extra = [h["link"].startswith(("https://publisher.example/sci-", "https://hn.example/")) for h in top]
+        extra = [h["title"].startswith(("sci story", "hn.example")) for h in top]
         assert not extra[0]
         assert not any(a and b for a, b in zip(extra, extra[1:]))
         assert sum(extra) == settings.TOP_MAX_EXTRAS

@@ -14,17 +14,14 @@ the `c-wiz[data-p]` payload, it reads the article's signature and timestamp
 batchexecute request and response parsing. If Google changes the page in a way
 that breaks one method, the other may still work.
 
-Both are polite to Google like the feeds are (services.feeds.poller.HostLimits): their
-requests start LINK_RESOLVE_GAP_SECONDS apart, and a 429/503 pauses link resolution (not
-retried; the links stay Google's, uncached, until a refresh after the pause).
+Every request to Google goes through its gate (services/google.py), with the feeds': its pace,
+its pause (a 429/503 isn't retried; the link stays Google's, uncached, until it reopens), and
+Chrome's headers.
 """
 
 import asyncio
 import json
-import random
 import re
-import time
-from http.cookiejar import Cookie
 from typing import Optional
 from urllib.parse import quote
 
@@ -34,8 +31,7 @@ import structlog
 from bs4 import BeautifulSoup
 
 from config import settings
-from keys import GOOGLE_COOKIES_KEY
-from services.feeds.poller import GOOGLE_FORGIVE_AFTER, HostLimits
+from services import google
 
 logger = structlog.get_logger(__name__)
 
@@ -43,78 +39,6 @@ logger = structlog.get_logger(__name__)
 
 RESOLVED_URL_PREFIX = "resolved_url:"
 RESOLVED_URL_TTL = 86400  # 24 hours
-
-_BROWSER_UA = settings.BROWSER_USER_AGENT
-_GOOGLE_HOST = "news.google.com"
-FORGIVE_AFTER = GOOGLE_FORGIVE_AFTER  # Its pauses keep doubling until it answers this many times in a row
-_GOOGLE = HostLimits("links", forgive_after=FORGIVE_AFTER)  # Link resolution's own spacing and pause (one long-lived process)
-
-
-async def restore_pause(redis_client: aioredis.Redis) -> None:
-    """Takes up a pause Google asked for before the refresher restarted (HostLimits.restore)."""
-    await _GOOGLE.restore(redis_client)
-
-
-_saved_cookies: Optional[str] = None  # Google's cookies as last written to Redis
-
-
-def _google_cookies(client: httpx.AsyncClient) -> list:
-    return [{"name": c.name, "value": c.value, "domain": c.domain, "path": c.path, "expires": c.expires,
-             "secure": c.secure} for c in client.cookies.jar if c.domain.lstrip(".").endswith("google.com")]
-
-
-async def _remember_cookies(client: httpx.AsyncClient, redis_client: aioredis.Redis) -> None:
-    """
-    Writes Google's cookies to Redis when they changed, so a restarted refresher is the same visitor
-    to Google, as a browser would be, not a new one each time.
-    """
-    global _saved_cookies
-    cookies = json.dumps(_google_cookies(client), sort_keys=True)
-    if cookies == _saved_cookies:
-        return
-    try:
-        await redis_client.set(GOOGLE_COOKIES_KEY, cookies, ex=30 * 86400)
-        _saved_cookies = cookies
-    except Exception as e:
-        logger.debug("Google's cookies not saved (non-critical)", error=str(e))
-
-
-async def restore_cookies(client: httpx.AsyncClient, redis_client: aioredis.Redis) -> None:
-    """Takes up the cookies Google gave link resolution before a restart (unexpired ones)."""
-    global _saved_cookies
-    try:
-        saved = await redis_client.get(GOOGLE_COOKIES_KEY)
-        for c in json.loads(saved) if saved else []:
-            if c["expires"] is not None and c["expires"] < time.time():
-                continue
-            client.cookies.jar.set_cookie(Cookie(
-                0, c["name"], c["value"], None, False, c["domain"], True, c["domain"].startswith("."), c["path"], True,
-                c["secure"], c["expires"], False, None, None, {}))
-        _saved_cookies = saved
-    except Exception as e:
-        logger.warning("Google's cookies not restored", error=str(e))
-
-
-async def _take_turn() -> bool:
-    """Waits for the next request to Google's turn; False if it asked us to slow down."""
-    if _GOOGLE.paused(_GOOGLE_HOST):
-        return False
-    await _GOOGLE.take_turn(_GOOGLE_HOST, random.uniform(settings.LINK_RESOLVE_GAP_SECONDS,
-                                                         settings.LINK_RESOLVE_GAP_MAX_SECONDS))
-    return not _GOOGLE.paused(_GOOGLE_HOST)
-
-
-def _slowed_down(response: httpx.Response) -> bool:
-    """Whether Google answered 429/503, pausing link resolution if so."""
-    if response.url.host != _GOOGLE_HOST:
-        return False
-    if response.status_code in (429, 503):
-        seconds = _GOOGLE.back_off(_GOOGLE_HOST, response)
-        logger.warning("Google asked us to slow down, pausing link resolution", status=response.status_code,
-                       seconds=round(seconds))
-        return True
-    _GOOGLE.answered(_GOOGLE_HOST)
-    return False
 
 
 def _worth_retrying(error: Exception) -> bool:
@@ -163,19 +87,19 @@ async def resolve_redirect(
     resolved_url = url  # Default fallback
 
     for attempt in range(settings.FETCH_RETRIES):
-        if not await _take_turn():
+        if not await google.gate.turn("link"):
             break
         try:
             # 2. Initial GET, following redirects
             initial_resp = await client.get(
-                url, headers=_PAGE_HEADERS, follow_redirects=True, timeout=settings.REQUEST_TIMEOUT,
+                url, headers=google.PAGE_HEADERS, follow_redirects=True, timeout=settings.REQUEST_TIMEOUT,
             )
             final_url = str(initial_resp.url)
             if "news.google.com" not in final_url:  # Whatever the publisher answered (a 403 to bots), that's its URL
                 logger.debug("Resolved via standard redirect", original=url, resolved=final_url)
                 resolved_url = final_url
                 break
-            if _slowed_down(initial_resp):
+            if google.gate.answer(initial_resp):
                 break
             initial_resp.raise_for_status()
 
@@ -195,12 +119,12 @@ async def resolve_redirect(
                 "f.req": json.dumps([[["Fbv4je", json.dumps(obj[:-6] + obj[-2:]), "null", "generic"]]])
             }
             batch_url = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
-            if not await _take_turn():
+            if not await google.gate.turn("link"):
                 break
             response = await client.post(
-                batch_url, headers=_batch_headers(final_url), data=payload, timeout=settings.REQUEST_TIMEOUT,
+                batch_url, headers=google.batch_headers(final_url), data=payload, timeout=settings.REQUEST_TIMEOUT,
             )
-            if _slowed_down(response):
+            if google.gate.answer(response):
                 break
             response.raise_for_status()
 
@@ -236,62 +160,8 @@ async def resolve_redirect(
 # --- The fallback, and the order of the two ---
 
 
-# What Chrome sends (matching BROWSER_USER_AGENT's version and platform): only its user agent, with Python's
-# other headers, was easy to tell from a browser. Its accept-encoding (gzip, deflate, br, zstd) is httpx's own,
-# with brotli and zstandard installed.
-_CHROME = re.search(r"Chrome/(\d+)", _BROWSER_UA).group(1)
-_CHROME_HINTS = {
-    "sec-ch-ua": f'"Chromium";v="{_CHROME}", "Google Chrome";v="{_CHROME}", "Not_A Brand";v="99"',
-    "sec-ch-ua-mobile": "?0",
-    "sec-ch-ua-platform": '"Windows"',
-}
-# Opening an article's link from outside Google, as from a feed reader: no referer, so our site isn't named
-_PAGE_HEADERS = {
-    **_CHROME_HINTS,
-    "upgrade-insecure-requests": "1",
-    "user-agent": _BROWSER_UA,
-    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,"
-              "application/signed-exchange;v=b3;q=0.7",
-    "sec-fetch-site": "none",
-    "sec-fetch-mode": "navigate",
-    "sec-fetch-user": "?1",
-    "sec-fetch-dest": "document",
-    "accept-language": "en-US,en;q=0.9",
-    "priority": "u=0, i",
-}
-
-
-def _batch_headers(page_url: str) -> dict:
-    """What the article's page sends with its own request for the publisher's link."""
-    return {
-        **_CHROME_HINTS,
-        "user-agent": _BROWSER_UA,
-        "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
-        "x-same-domain": "1",
-        "accept": "*/*",
-        "origin": "https://news.google.com",
-        "sec-fetch-site": "same-origin",
-        "sec-fetch-mode": "cors",
-        "sec-fetch-dest": "empty",
-        "referer": page_url,
-        "accept-language": "en-US,en;q=0.9",
-        "priority": "u=1, i",
-    }
-
-
 _ARTICLE_ID = re.compile(r"news\.google\.com/(?:rss/)?articles/([^/?#]+)")
 _BATCH_URL = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
-
-# The fallback only runs for links the custom resolver failed on; if that's
-# every link (Google changed something), don't fire them all at once.
-_FALLBACK_SEMAPHORE = asyncio.Semaphore(5)
-
-
-def _is_unresolved(url: str) -> bool:
-    try:
-        return httpx.URL(url).host == "news.google.com"
-    except httpx.InvalidURL:
-        return False
 
 
 async def decode_with_signature(client: httpx.AsyncClient, url: str) -> Optional[str]:
@@ -301,46 +171,45 @@ async def decode_with_signature(client: httpx.AsyncClient, url: str) -> Optional
         return None
     article_id = match.group(1)
 
-    async with _FALLBACK_SEMAPHORE:
-        if not await _take_turn():
-            return None
-        page = await client.get(
-            f"https://news.google.com/rss/articles/{article_id}",
-            headers=_PAGE_HEADERS,
-            follow_redirects=True,
-            timeout=settings.REQUEST_TIMEOUT,
-        )
-        if _slowed_down(page):
-            return None
-        page.raise_for_status()
-        element = BeautifulSoup(page.text, "html.parser").select_one("c-wiz > div[jscontroller]")
-        signature = element.get("data-n-a-sg") if element else None
-        timestamp = element.get("data-n-a-ts") if element else None
-        if not signature or not timestamp:
-            return None
+    if not await google.gate.turn("link"):
+        return None
+    page = await client.get(
+        f"https://news.google.com/rss/articles/{article_id}",
+        headers=google.PAGE_HEADERS,
+        follow_redirects=True,
+        timeout=settings.REQUEST_TIMEOUT,
+    )
+    if google.gate.answer(page):
+        return None
+    page.raise_for_status()
+    element = BeautifulSoup(page.text, "html.parser").select_one("c-wiz > div[jscontroller]")
+    signature = element.get("data-n-a-sg") if element else None
+    timestamp = element.get("data-n-a-ts") if element else None
+    if not signature or not timestamp:
+        return None
 
-        inner = (
-            '["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
-            f'"X","X",1,[1,1,1],1,1,null,0,0,null,0],"{article_id}",{timestamp},"{signature}"]'
-        )
-        if not await _take_turn():
-            return None
-        response = await client.post(
-            _BATCH_URL,
-            headers=_batch_headers(str(page.url)),
-            content=f"f.req={quote(json.dumps([[['Fbv4je', inner]]]))}",
-            timeout=settings.REQUEST_TIMEOUT,
-        )
-        if _slowed_down(response):
-            return None
-        response.raise_for_status()
+    inner = (
+        '["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
+        f'"X","X",1,[1,1,1],1,1,null,0,0,null,0],"{article_id}",{timestamp},"{signature}"]'
+    )
+    if not await google.gate.turn("link"):
+        return None
+    response = await client.post(
+        _BATCH_URL,
+        headers=google.batch_headers(str(page.url)),
+        content=f"f.req={quote(json.dumps([[['Fbv4je', inner]]]))}",
+        timeout=settings.REQUEST_TIMEOUT,
+    )
+    if google.gate.answer(response):
+        return None
+    response.raise_for_status()
 
     try:
         # Body is ")]}'\n\n<json>"; the first entry's third element is a JSON string ["garturlres", "<url>", ...]
         decoded = json.loads(json.loads(response.text.split("\n\n")[1])[0][2])[1]
     except (IndexError, KeyError, TypeError, ValueError):
         return None
-    if isinstance(decoded, str) and decoded.startswith("http") and not _is_unresolved(decoded):
+    if isinstance(decoded, str) and decoded.startswith("http") and not google.is_google_link(decoded):
         return decoded
     return None
 
@@ -350,15 +219,15 @@ async def resolve_link(client: httpx.AsyncClient, redis_client: aioredis.Redis, 
     try:
         return await _resolve_link(client, redis_client, url)
     finally:
-        await _GOOGLE.remember(redis_client, _GOOGLE_HOST)  # If Google paused it (or a pause was forgotten), for a restart
-        await _remember_cookies(client, redis_client)
+        await google.gate.remember(redis_client)  # If Google paused it (or a pause was forgotten), for a restart
+        await google.remember_cookies(client, redis_client)
 
 
 async def _resolve_link(client: httpx.AsyncClient, redis_client: aioredis.Redis, url: str) -> str:
-    if not _is_unresolved(url):
+    if not google.is_google_link(url):
         return url  # Already a publisher link (e.g. Hacker News); nothing to resolve
     resolved = await resolve_redirect(client, redis_client, url)
-    if not _is_unresolved(resolved) or _GOOGLE.paused(_GOOGLE_HOST):  # Paused: a later refresh resolves it
+    if not google.is_google_link(resolved) or google.gate.paused():  # Paused: resolved once it reopens
         return resolved
 
     try:

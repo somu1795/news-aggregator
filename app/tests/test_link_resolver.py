@@ -11,7 +11,9 @@ import respx
 from structlog.testing import capture_logs
 
 from config import settings
-from services.links.google_news import RESOLVED_URL_PREFIX, _is_unresolved, decode_with_signature, resolve_link
+from services import google, links
+from services.google import is_google_link
+from services.links.google_news import RESOLVED_URL_PREFIX, decode_with_signature, resolve_link
 
 ARTICLE_ID = "CBMiTestArticle123"
 GOOGLE_URL = f"https://news.google.com/rss/articles/{ARTICLE_ID}?oc=5"
@@ -104,9 +106,9 @@ async def test_decoder_rejects_google_or_malformed_results():
 
 
 def test_only_google_news_hosts_count_as_unresolved():
-    assert _is_unresolved("https://news.google.com/rss/articles/abc")
-    assert not _is_unresolved("https://evil.example/?u=news.google.com")
-    assert not _is_unresolved("https://news.google.com.evil.example/a")
+    assert is_google_link("https://news.google.com/rss/articles/abc")
+    assert not is_google_link("https://evil.example/?u=news.google.com")
+    assert not is_google_link("https://news.google.com.evil.example/a")
 
 
 @respx.mock
@@ -125,22 +127,20 @@ async def test_google_asking_to_slow_down_pauses_resolution_without_retries(mock
 
     assert page.call_count == 1 and not fallback_page.called and not other_page.called
     assert [e["event"] for e in logs if e["log_level"] == "warning"] == [
-        "Google asked us to slow down, pausing link resolution"]  # Once, not once per link left
+        "Google asked us to slow down, pausing everything sent to it"]  # Once, not once per link left
     assert await mock_redis.get(f"{RESOLVED_URL_PREFIX}{GOOGLE_URL}") is None
 
 
 @respx.mock
-async def test_googles_pause_on_link_resolution_outlasts_a_restart(mock_redis, monkeypatch):
-    from services.feeds.poller import HostLimits
-    from services.links import google_news
+async def test_googles_pause_outlasts_a_restart(mock_redis, monkeypatch):
     page = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(429))
     async with httpx.AsyncClient() as client:
         await resolve_link(client, mock_redis, GOOGLE_URL)
-        monkeypatch.setattr(google_news, "_GOOGLE", HostLimits("links"))  # The refresher restarts
-        await google_news.restore_pause(mock_redis)
+        monkeypatch.setattr(google, "gate", google.Gate())  # The refresher restarts
+        await google.gate.restore(mock_redis)
         assert await resolve_link(client, mock_redis, GOOGLE_URL) == GOOGLE_URL
     assert page.call_count == 1  # Still paused: not asked again
-    assert await mock_redis.keys("host-pause:feeds:*") == []  # The feeds' pauses are their own
+    assert await mock_redis.keys("host-pause:feeds:*") == []  # Google's pause is the gate's, not a feed host's
 
 
 @respx.mock
@@ -148,7 +148,6 @@ async def test_one_answer_after_googles_pause_does_not_forgive_it(mock_redis, mo
     """Google let a link or two through after each pause, then refused again: the pauses kept restarting at 10 min (Dec 2026)."""
     from types import SimpleNamespace
     from services.feeds import poller as poller_module
-    from services.links import google_news
     from config import settings as app_settings
     other = "https://news.google.com/rss/articles/CBMiOther?oc=5"
     third = "https://news.google.com/rss/articles/CBMiThird?oc=5"
@@ -162,8 +161,8 @@ async def test_one_answer_after_googles_pause_does_not_forgive_it(mock_redis, mo
         monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=lambda: now, time=__import__("time").time))
         assert await resolve_link(client, mock_redis, other) == PUBLISHER_URL  # One answer after the pause
         await resolve_link(client, mock_redis, third)  # Refused again: the second strike
-    assert google_news.FORGIVE_AFTER > 1
-    assert google_news._GOOGLE.backoff["news.google.com"].until - now == pytest.approx(
+    assert google.FORGIVE_AFTER > 1
+    assert google.gate.limits.backoff["news.google.com"].until - now == pytest.approx(
         2 * app_settings.FEED_BACKOFF_SECONDS, abs=1)
 
 
@@ -183,16 +182,14 @@ async def test_a_publisher_refusing_the_redirect_still_gives_its_url(mock_redis)
 @respx.mock
 async def test_requests_to_google_are_spaced_out(mock_redis, monkeypatch):
     import time
-    from services.links import resolve_links
-    from services.links import google_news
-    monkeypatch.setattr("services.links.google_news.settings.LINK_RESOLVE_GAP_SECONDS", 0.05)
-    monkeypatch.setattr("services.links.google_news.settings.LINK_RESOLVE_GAP_MAX_SECONDS", 0.2)
+    monkeypatch.setattr(settings, "GOOGLE_GAP_SECONDS", 0.05)
+    monkeypatch.setattr(settings, "GOOGLE_GAP_MAX_SECONDS", 0.2)
     drawn = []
 
     def uniform(low, high):  # Each gap drawn at random between the two, so requests don't tick like a clock
         drawn.append((low, high))
         return low
-    monkeypatch.setattr(google_news.random, "uniform", uniform)
+    monkeypatch.setattr(google.random, "uniform", uniform)
     started = []
 
     def answer(request):
@@ -200,44 +197,76 @@ async def test_requests_to_google_are_spaced_out(mock_redis, monkeypatch):
         return httpx.Response(302, headers={"Location": f"{PUBLISHER_URL}/{request.url.path.rsplit('/', 1)[-1]}"})
     respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(side_effect=answer)
     respx.get(url__regex=rf"{PUBLISHER_URL}/.*").mock(return_value=httpx.Response(200))
-    headlines = [{"link": f"https://news.google.com/rss/articles/CBMi{i}"} for i in range(4)]
+    headlines = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in range(4)]
 
     async with httpx.AsyncClient() as client:
-        await resolve_links(client, mock_redis, headlines)
-
-    assert [h["link"] for h in headlines] == [f"{PUBLISHER_URL}/CBMi{i}" for i in range(4)]
+        await links.apply_resolved(mock_redis, headlines, "main")
+        assert await links.resolve_waiting(client, mock_redis) == 4
     assert len(started) == 4 and all(b - a >= 0.045 for a, b in zip(started, started[1:])), started
     assert drawn and set(drawn) == {(0.05, 0.2)}
 
 
 @respx.mock
-async def test_new_google_links_beyond_the_budget_wait_for_a_later_refresh_newest_first(mock_redis, monkeypatch):
-    from services.links import resolve_links
-    monkeypatch.setattr("services.links.settings.LINK_RESOLVE_BUDGET", 2)
-    respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(
-        side_effect=lambda request: httpx.Response(302, headers={"Location": f"{PUBLISHER_URL}/{request.url.path.rsplit('/', 1)[-1]}"}))
+async def test_a_refresh_puts_in_the_links_known_and_leaves_the_rest_to_the_resolver(mock_redis):
+    """Resolving inside the refresh, a budget at a time, sent Google bursts and left hundreds waiting (Dec 2026)."""
+    google_links = [f"https://news.google.com/rss/articles/CBMi{i}" for i in range(3)]
+    await mock_redis.set(f"{RESOLVED_URL_PREFIX}{google_links[0]}", f"{PUBLISHER_URL}/cached")  # Resolved before
+    asked = respx.get(url__regex=r"https://news\.google\.com/.*")
+    headlines = [{"link": link, "published": i} for i, link in enumerate(google_links)] + [{"link": PUBLISHER_URL, "published": 9}]
+
+    await links.apply_resolved(mock_redis, headlines, "main")
+
+    assert [h["link"] for h in headlines] == [f"{PUBLISHER_URL}/cached", google_links[1], google_links[2], PUBLISHER_URL]
+    assert links.waiting() == 2 and not asked.called  # Nothing asked of Google during the refresh
+
+
+@respx.mock
+async def test_the_resolver_takes_the_newest_links_first_and_a_refresh_then_has_them(mock_redis):
+    order = []
+
+    def answer(request):
+        order.append(request.url.path.rsplit("/", 1)[-1])
+        return httpx.Response(302, headers={"Location": f"{PUBLISHER_URL}/{order[-1]}"})
+    respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(side_effect=answer)
     respx.get(url__regex=rf"{PUBLISHER_URL}/.*").mock(return_value=httpx.Response(200))
-    google = [f"https://news.google.com/rss/articles/CBMi{i}" for i in range(5)]
-    await mock_redis.set(f"{RESOLVED_URL_PREFIX}{google[0]}", f"{PUBLISHER_URL}/cached")  # Resolved before: costs Google nothing
-    headlines = [{"link": link, "published": i} for i, link in enumerate(google)] + [{"link": PUBLISHER_URL, "published": 9}]
+    main = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in (1, 3)]
+    topics = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in (2, 3)]
 
     async with httpx.AsyncClient() as client:
-        with capture_logs() as logs:
-            await resolve_links(client, mock_redis, headlines)
+        await links.apply_resolved(mock_redis, main, "main")
+        await links.apply_resolved(mock_redis, topics, "topics")
+        assert await links.resolve_waiting(client, mock_redis) == 3
+    assert order == ["CBMi3", "CBMi2", "CBMi1"] and links.waiting() == 0  # A link both phases show, asked once
+    await links.apply_resolved(mock_redis, main, "main")  # The next refresh
+    assert [h["link"] for h in main] == [f"{PUBLISHER_URL}/CBMi1", f"{PUBLISHER_URL}/CBMi3"]
 
-    assert [h["link"] for h in headlines] == [f"{PUBLISHER_URL}/cached", google[1], google[2],
-                                              f"{PUBLISHER_URL}/CBMi3", f"{PUBLISHER_URL}/CBMi4", PUBLISHER_URL]
-    assert any(e["event"] == "Google links left for a later refresh" and e["count"] == 2 for e in logs), logs
+
+@respx.mock
+async def test_a_refresh_replaces_its_own_waiting_links_only(mock_redis):
+    """A link no refresh shows any more stops waiting; the other phase's still wait."""
+    await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/old", "published": 1}], "main")
+    await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/topic", "published": 1}], "topics")
+    await links.apply_resolved(mock_redis, [{"link": "https://news.google.com/rss/articles/new", "published": 2}], "main")
+    assert links.waiting() == 2 and set(links._waiting["main"]) == {"https://news.google.com/rss/articles/new"}
 
 
-def test_a_full_budget_of_google_links_fits_the_topic_phase():
+@respx.mock
+async def test_the_resolver_stops_while_googles_gate_is_closed(mock_redis):
+    refused = respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(return_value=httpx.Response(429))
+    headlines = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in range(3)]
+    async with httpx.AsyncClient() as client:
+        await links.apply_resolved(mock_redis, headlines, "main")
+        assert await links.resolve_waiting(client, mock_redis) == 0
+    assert refused.call_count == 1 and google.gate.paused()  # The first refusal closes it for the rest
+
+
+def test_a_cycles_usual_requests_to_google_fit_the_cycle_even_at_the_longest_gaps():
     from config import Settings
     defaults = Settings.model_fields
-    gap, budget = defaults["LINK_RESOLVE_GAP_SECONDS"].default, defaults["LINK_RESOLVE_BUDGET"].default
-    longest = defaults["LINK_RESOLVE_GAP_MAX_SECONDS"].default
+    gap, longest = defaults["GOOGLE_GAP_SECONDS"].default, defaults["GOOGLE_GAP_MAX_SECONDS"].default
     assert 1.0 <= gap < longest  # Faster bursts got Google's 429s, which then repeated every time a pause ended (Dec 2026)
-    # At most 4 requests a link (custom resolver and fallback), each up to the longest gap apart, inside the topic phase's cap
-    assert budget * 4 * longest < defaults["TOPIC_REFRESH_TIMEOUT_SECONDS"].default
+    # ~24 feed requests and ~16 new links (2 requests each) a cycle: the gate keeps up with them
+    assert (24 + 2 * 16) * longest <= defaults["REFRESH_INTERVAL_SECONDS"].default
 
 
 PAGE_WITH_PAYLOAD = '<html><body><c-wiz data-p="%.@.1,2,3,4,5,6,7,8]"></c-wiz></body></html>'
@@ -276,14 +305,13 @@ async def test_the_fallback_asks_like_chrome_too(mock_redis):
 @respx.mock
 async def test_googles_cookies_outlast_a_restart(mock_redis):
     """A browser keeps Google's cookies; a restart made us a new visitor every time."""
-    from services.links import google_news
     respx.get(GOOGLE_URL).mock(return_value=httpx.Response(
         302, headers=[("Location", PUBLISHER_URL), ("Set-Cookie", "NID=abc; Domain=.google.com; Path=/; Max-Age=86400")]))
     respx.get(PUBLISHER_URL).mock(return_value=httpx.Response(200, headers={"Set-Cookie": "session=x; Path=/"}))
     async with httpx.AsyncClient() as client:
         await resolve_link(client, mock_redis, GOOGLE_URL)
     async with httpx.AsyncClient() as restarted:
-        await google_news.restore_cookies(restarted, mock_redis)
+        await google.restore_cookies(restarted, mock_redis)
         assert restarted.cookies.get("NID", domain=".google.com") == "abc"
         assert [c.name for c in restarted.cookies.jar] == ["NID"]  # The publisher's aren't Google's to keep
         other = "https://news.google.com/rss/articles/CBMiOther?oc=5"
@@ -309,10 +337,9 @@ async def test_google_may_answer_in_brotli_or_zstandard_as_to_chrome(mock_redis)
 async def test_links_wait_while_google_is_left_alone_just_after_the_hour(mock_redis, monkeypatch):
     from types import SimpleNamespace
     import time as real_time
-    from services.feeds import poller as poller_module
     monkeypatch.setattr(settings, "GOOGLE_QUIET_MINUTES", 5)
     wall = (real_time.time() // 3600) * 3600 + 2 * 60  # :02
-    monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=real_time.monotonic, time=lambda: wall))
+    monkeypatch.setattr(google, "time", SimpleNamespace(monotonic=real_time.monotonic, time=lambda: wall))
     page = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(302, headers={"Location": PUBLISHER_URL}))
     respx.get(PUBLISHER_URL).mock(return_value=httpx.Response(200))
     async with httpx.AsyncClient() as client:

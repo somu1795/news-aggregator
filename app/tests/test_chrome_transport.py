@@ -60,6 +60,17 @@ async def test_an_answer_comes_back_decoded_once_and_its_cookies_go_to_the_clien
     assert _Handler.seen[1].get_all("cookie") == ["NID=abc"]  # Sent once, by the client: the session keeps none of its own
 
 
+async def test_only_the_clients_headers_go_out_in_chromes_order(server):
+    """curl's own (another Chrome version's hints, cache-control) contradicted ours (Dec 2026)."""
+    async with httpx.AsyncClient(transport=ChromeTransport()) as client:
+        await client.get(f"{server}/page", headers={"accept-language": "en-US,en;q=0.9", "user-agent": "Ours/1.0",
+                                                    "sec-ch-ua": '"Google Chrome";v="158"', "priority": "u=0, i"})
+    names = [name.lower() for name in _Handler.seen[0].keys()
+             if name.lower() not in ("host", "upgrade", "http2-settings", "connection")]  # curl's, for plain HTTP/2
+    # The priority header is curl's to send, with Chrome's HTTP/2 priorities
+    assert names == ["sec-ch-ua", "user-agent", "accept", "accept-encoding", "accept-language"]
+
+
 async def test_redirects_are_left_to_the_client(server):
     """So a hop to a publisher goes through the client's public-only transport, not this one."""
     async with httpx.AsyncClient(transport=ChromeTransport()) as client:

@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     # Every 5 minutes keeps upstream load polite (feeds that bring nothing new are fetched less often)
     REFRESH_INTERVAL_SECONDS: int = 300
     REFRESH_TIMEOUT_SECONDS: int = 270  # Hard cap on a single refresh cycle (both phases)
-    TOPIC_REFRESH_TIMEOUT_SECONDS: int = 150  # Cap on the topic views phase (tagging, link resolution)
+    TOPIC_REFRESH_TIMEOUT_SECONDS: int = 150  # Cap on the topic views phase (its topic feeds, tagging)
     # Topic feeds (40+ Google News sections) change slowly: fetched every 30 minutes
     TOPIC_FEEDS_INTERVAL_SECONDS: int = 1800
     STALE_AFTER_SECONDS: int = 900  # /health reports the snapshot as stale beyond this age
@@ -85,22 +85,17 @@ class Settings(BaseSettings):
     FEED_HOST_GAP_SECONDS: float = 1.0
     FEED_DOWN_SECONDS: int = 86400  # A feed with no usable answer this long is noted as not working (FeedPoller.check_health)
     FEED_STATE_TTL_SECONDS: int = 2 * 86400  # A feed's remembered state, for a restart; its headlines age out by then anyway
-    # Resolving Google News links (services/links/google_news.py) sends Google ~4x the feeds'
-    # requests (5,248 links a day, two requests each), so they're spaced too, and paused on a
-    # 429/503 like the feeds (a pause of their own: Google limits the two separately). A cycle
-    # resolves a median of 7 links but up to ~300 (Nov 17, 2026). At 0.05 s apart Google answered
-    # 429 within seconds of every pause ending (Dec 2026), so: 1 to 3 s apart (drawn at random, as a
-    # person's clicks aren't a clock's ticks), and at most LINK_RESOLVE_BUDGET new links per phase
-    # (main views, topic views), the newest first; the rest keep Google's link until a later refresh.
-    # 12 links, up to 4 requests each, fit the topic phase's TOPIC_REFRESH_TIMEOUT_SECONDS even at the
-    # longest gaps; two phases a refresh allow ~290 new links an hour (~190 come). 6 (Dec 5, 2026) fell
-    # behind: the topic tabs' backlog grew from 476 to 665 links in 11 hours
-    LINK_RESOLVE_GAP_SECONDS: float = 1.0
-    LINK_RESOLVE_GAP_MAX_SECONDS: float = 3.0
-    LINK_RESOLVE_BUDGET: int = 12
-    # Google (its feeds and links) is left alone this many minutes after every hour and half hour:
-    # from Dec 5, 2026 it refused the first cycle after each, after 3 or 4 requests, though 22 had
-    # passed 5 minutes before. 5 skips one 5-minute cycle each time; 0 never skips
+    # Everything sent to Google News, feeds and links, goes through one gate (services/google.py), at
+    # one pace: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random
+    # (a person's clicks aren't a clock's ticks). A 5-minute cycle sends ~24 feed requests (the 18
+    # front pages, a sixth of the topic sections) and ~16 new links come (~190 an hour, 2 requests
+    # each): ~56 requests, ~200 s at 2-5 s apart, leaving time to resolve a backlog. At 0.05 s apart
+    # Google answered 429 within seconds of every pause ending (Dec 2026).
+    GOOGLE_GAP_SECONDS: float = 2.0
+    GOOGLE_GAP_MAX_SECONDS: float = 5.0
+    # Google is left alone this many minutes after every hour and half hour: from Dec 5, 2026 it
+    # refused the first cycle after each, after 3 or 4 requests, though 22 had passed 5 minutes
+    # before. 5 skips one 5-minute cycle each time; 0 never skips
     GOOGLE_QUIET_MINUTES: int = 5
     BACKOFF_BASE: int = 2
 

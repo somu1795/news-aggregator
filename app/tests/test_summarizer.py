@@ -98,6 +98,13 @@ async def test_top_items_main_views_first_by_position(mock_redis):
     assert links == ["1", "4", "2", "6", "7"]
 
 
+async def test_top_items_leave_out_links_still_googles(mock_redis):
+    """The refresher puts in the publisher's link soon; asked meanwhile, Google would see requests its gate never paced."""
+    google = {"title": "Story", "link": "https://news.google.com/rss/articles/CBMi1", "source": "S", "published": 1.0}
+    await mock_redis.set(snapshot_key("all"), json.dumps({"data": [google, item(2)]}))
+    assert [i["link"] for i in await top_items(mock_redis)] == [item(2)["link"]]
+
+
 @respx.mock
 async def test_summarizes_new_articles_and_marks_unusable_ones(mock_redis):
     await put_view(mock_redis, "all", [1, 2])

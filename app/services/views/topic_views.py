@@ -18,7 +18,7 @@ from config import settings
 from keys import topic_check_key, topic_checks_pending_key
 from services.feeds.poller import FeedPoller
 from services.feeds.unwanted import drop_unwanted
-from services.links import resolve_links
+from services.links import apply_resolved
 from services.places import matcher_for
 from services.views.mixing import build_limit, mix_headlines, title_key
 
@@ -152,7 +152,7 @@ async def get_topic_views(
 ) -> Tuple[Dict[str, List[Dict]], List[Dict]]:
     """
     Builds every topic view from this cycle's news (results_by_source, from
-    get_fresh_views) and the topic feeds, and resolves their links. Returns the
+    get_fresh_views) and the topic feeds, and puts in the publishers' links it knows. Returns the
     views and the topic feeds' items left out as misfiled (see tag), to archive.
     Raises if the tagger is unavailable.
     """
@@ -164,5 +164,5 @@ async def get_topic_views(
     views = build_topic_views(catalog, results, tags_by_title, time.time(), random.Random())
     left_out = list({h["link"]: h for items in results.values() for h in items if h["title"] in misfiled}.values())
     unique = list({id(h): h for items in views.values() for h in items}.values()) + left_out
-    await resolve_links(client, redis_client, unique)
+    await apply_resolved(redis_client, unique, "topics")
     return drop_unwanted(views), left_out  # Google News items' real links can be video pages

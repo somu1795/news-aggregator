@@ -14,7 +14,7 @@ import structlog
 from catalog import ALL_VIEW, Catalog, NewsSource, get_catalog
 from services.feeds.poller import FeedPoller
 from services.feeds.unwanted import drop_unwanted
-from services.links import resolve_links
+from services.links import apply_resolved
 from services.views.mixing import build_limit, mix_headlines
 
 logger = structlog.get_logger(__name__)
@@ -74,7 +74,7 @@ async def get_fresh_views(
 ) -> tuple[Dict[str, List[Dict]], Dict[str, List[Dict]]]:
     """
     Fetches every feed in the catalog once, builds each region's list and the
-    "all" list (see build_views), and resolves links.
+    "all" list (see build_views), and puts in the publishers' links it knows (services.links).
     Returns ({view_id: headlines}, {source name: fetched headlines}).
     """
     catalog = get_catalog()
@@ -88,5 +88,5 @@ async def get_fresh_views(
 
     # The same headline object can appear in a region and in "all"; resolve each once
     unique = list({id(h): h for items in views.values() for h in items}.values())
-    await resolve_links(client, redis_client, unique)
+    await apply_resolved(redis_client, unique, "main")
     return drop_unwanted(views), results_by_source  # Google News items' real links can be video pages
