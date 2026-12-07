@@ -38,10 +38,11 @@ function searchIndex(views) {
 
 // views: {"<region>/<topic>": [items]}; options: { stored: localStorage entries, setup(window) before the page runs,
 // failing: true while the API should answer 503 (page.failing can be changed later), moon: the moon data the server
-// would send (south, position) in place of the page's }
+// would send (south, position) in place of the page's }. A view's answer is a copy of views[key] as it is when asked,
+// with page.fetchedAt and page.expiresAt (a test may change all three: the refresher's next snapshot)
 async function open(views, options) {
     options = options || {};
-    const page = { requests: [], failing: Boolean(options.failing) };
+    const page = { requests: [], failing: Boolean(options.failing), fetchedAt: NOW, expiresAt: NOW + 300 };
     const html = options.moon ? PAGE.replace(/(<script id="moon-data" type="application\/json">)[^<]*/, (_, tag) => tag + JSON.stringify(options.moon)) : PAGE;
     const dom = new JSDOM(html, { runScripts: "dangerously", url: "https://testserver/" + (options.query || ""), beforeParse(window) {
         Object.entries(options.stored || {}).forEach(([key, value]) => window.localStorage.setItem(key, value));
@@ -55,7 +56,8 @@ async function open(views, options) {
             if (asked.pathname === "/api/search-index") return answer(200, searchIndex(views));
             if (asked.pathname === "/api/search") return answer(200, { items: [], words: [], corrected: [], next: null });
             const key = (asked.searchParams.get("region") || REGIONS[0]) + "/" + (asked.searchParams.get("topic") || TOPICS[0]);
-            return answer(200, { fetched_at: NOW, data: views[key] || [] });
+            return answer(200, { fetched_at: page.fetchedAt, expires_at: page.expiresAt,
+                data: JSON.parse(JSON.stringify(views[key] || [])) });
         };
         if (options.setup) options.setup(window);  // Last, so a test's stand-ins (a canvas, a phone) win
     } });

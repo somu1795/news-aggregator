@@ -53,7 +53,7 @@
     function viewKey(region, topic) { return region + "/" + topic; }
     function stateOf(region, topic) {
         var key = viewKey(region, topic);
-        if (!views[key]) views[key] = { data: null, fetchedAt: null, loadedAt: 0, loading: false, error: null };
+        if (!views[key]) views[key] = { data: null, fetchedAt: null, expiresAt: 0, loadedAt: 0, checkedAt: 0, loading: false, error: null };
         return views[key];
     }
 
@@ -593,6 +593,41 @@
         if (Date.now() - stateOf(current, currentTopic).loadedAt >= autoRefresh.ms) load(current, currentTopic);
     }
 
+    // Summaries made since the open tab was loaded (the summarizer writes them all the time; each snapshot
+    // carries those made so far): once its next snapshot is due, the tab is asked again, and each headline
+    // listed that has gained a summary gets its "summary" button where it would be. Nothing else changes:
+    // new and reordered headlines wait for a refresh, so nothing moves under the reader. Not while the tab
+    // is hidden or searching, nor with auto refresh on (which reloads the whole tab); a late snapshot is
+    // asked for at most every SUMMARY_CHECK_MS.
+    var SNAPSHOT_LATE_MS = 30000;  // The refresher's publishing takes a moment past the time it's due
+    var SUMMARY_CHECK_MS = 2 * 60 * 1000;
+    function summariesIfDue() {
+        if (autoRefresh.ms || document.hidden || search.active) return;
+        var region = current, topic = currentTopic, state = stateOf(region, topic), now = Date.now();
+        if (!state.data || state.loading || !state.expiresAt) return;
+        if (now < state.expiresAt * 1000 + SNAPSHOT_LATE_MS || now - state.checkedAt < SUMMARY_CHECK_MS) return;
+        state.checkedAt = now;
+        getJson(window.headlinesUrl(region, topic)).then(function (body) {
+            state.expiresAt = body.expires_at || state.expiresAt;
+            var summaries = Object.create(null);  // Keyed by links from feeds: no inherited keys
+            (Array.isArray(body.data) ? body.data : []).forEach(function (one) { if (one.summary) summaries[one.link] = one.summary; });
+            var gained = (state.data || []).filter(function (one) { return !one.summary && summaries[one.link]; });
+            gained.forEach(function (one) { one.summary = summaries[one.link]; });
+            if (region === current && topic === currentTopic && !search.active) gained.forEach(redrawItem);
+        }).catch(function () {});  // Asked again at the next check
+    }
+
+    // One listed headline drawn again in its place (its summary or sources stay open, as on any render); left as
+    // it is while it holds the keyboard focus, so a reader tabbing through isn't moved (a render shows it)
+    function redrawItem(item) {
+        var at = shown[item.link];
+        if (!at || !at.li.parentNode || at.li.contains(document.activeElement)) return;
+        var li = renderItem(item, at.i, bypassService(), highlightWords());
+        if (!li) return;
+        at.li.parentNode.replaceChild(li, at.li);
+        at.li = li;
+    }
+
     // The browser offers installing (beforeinstallprompt) only when it can and the app isn't installed yet
     var installPrompt = null;
     function isInstalled() {
@@ -667,12 +702,20 @@
         if (open) openSummaries[itemLink] = true; else delete openSummaries[itemLink];
     }
 
+    // The open tab's headlines as listed, by link: { li, i } (a summary made since is added to its own, summariesIfDue)
+    var shown = Object.create(null);
+
+    function bypassService() {
+        return BYPASS_SERVICES.filter(function (s) { return s.id === bypass; })[0];
+    }
+
     function render() {
         var refocus = document.activeElement && document.activeElement.classList.contains("more");
         list.textContent = "";
         notice.hidden = true;
+        shown = Object.create(null);
         var items = itemsToShow() || [];
-        var service = BYPASS_SERVICES.filter(function (s) { return s.id === bypass; })[0];
+        var service = bypassService();
         var words = highlightWords();
         var mark = true;
         var more = items.length && searching() && older.result && older.result.next ? moreMark() : null;
@@ -685,6 +728,7 @@
             }
             var li = renderItem(item, i, service, words);
             if (li) list.appendChild(li);
+            if (li && !searching()) shown[item.link] = { li: li, i: i };
         });
         if (more && !more.parentNode) list.appendChild(more);
         if (refocus && more) more.firstChild.focus({ preventScroll: true });
@@ -1119,7 +1163,8 @@
                     state.data = Array.isArray(body.data) ? body.data : [];
                     state.fetchedAt = fetchedAt;
                 }
-                state.loadedAt = Date.now();
+                state.expiresAt = body.expires_at || 0;
+                state.loadedAt = state.checkedAt = Date.now();
                 state.error = null;
             })
             .catch(function (error) {
@@ -1191,7 +1236,10 @@
     searchInput.addEventListener("keydown", function (event) {
         if (event.key === "Escape") { closeSearch(); searchBtn.focus(); }
     });
-    document.addEventListener("visibilitychange", autoRefreshIfDue);  // Catch up on returning to the tab
+    document.addEventListener("visibilitychange", function () {  // Catch up on returning to the tab
+        autoRefreshIfDue();
+        summariesIfDue();
+    });
     window.addEventListener("popstate", function (event) {
         // Back or Forward to another tab: it's in the history entry, not the address
         var entry = event.state || {};
@@ -1402,6 +1450,7 @@
     setInterval(function () {
         updateStatus();  // Keep "updated Xm ago" honest
         autoRefreshIfDue();
+        summariesIfDue();
         renderMoon();
     }, 30000);
 

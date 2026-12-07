@@ -493,3 +493,61 @@ test("one request for the first tab, whichever it is", async () => {
         assert.deepEqual(headlineRequests(page), [expected], JSON.stringify(stored) + query);
     }
 });
+
+// --- Summaries made after the page loaded ---
+
+// The page after the refresher's next snapshot is due: minutes later, the tab shown again
+async function later(page, minutes) {
+    const now = page.window.Date.now();
+    page.window.Date.now = () => now + minutes * 60000;
+    page.window.document.dispatchEvent(new page.window.Event("visibilitychange"));
+    await page.settle();
+}
+// jsdom's document is hidden; a reader's tab is shown
+function visible(page, shown) {
+    Object.defineProperty(page.window.document, "hidden", { configurable: true, get: () => !shown });
+}
+const summaryButtons = (page) => [...page.window.document.querySelectorAll("#list .meta button")].filter((b) => /summary/.test(b.textContent));
+
+test("a summary made after the page loaded appears beside its headline, the list otherwise as it was", async () => {
+    const views = { [ALL + "/" + EVERYTHING]: MIX.map((one) => Object.assign({}, one)) };
+    const page = await open(views);
+    visible(page, true);
+    const before = [...page.window.document.querySelectorAll("#list li")];
+    assert.equal(summaryButtons(page).length, 0);
+
+    // The next snapshot: a summary for the second headline, and a new headline at the top
+    views[ALL + "/" + EVERYTHING][1].summary = "Shares rose on the bank's rate cut.";
+    views[ALL + "/" + EVERYTHING].unshift(item("Breaking: a new headline", 1));
+    page.fetchedAt += 300;
+    page.expiresAt += 300;
+    await later(page, 6);
+
+    assert.deepEqual(page.titles(), MIX.map((i) => i.title));  // No new headline, nothing moved: those wait for a refresh
+    const after = [...page.window.document.querySelectorAll("#list li")];
+    assert.ok(after[0] === before[0] && after[2] === before[2], "the other headlines weren't redrawn");
+    assert.equal(after[1].querySelector(".num").textContent, "2.");
+    const [toggle] = summaryButtons(page);
+    assert.equal(toggle.textContent, "summary");
+    await page.click(toggle);
+    assert.match(page.window.document.querySelectorAll("#list li")[1].querySelector(".summary").textContent, /Shares rose/);
+
+    await page.click(page.$("refresh"));  // A refresh shows the new snapshot whole
+    assert.equal(page.titles()[0], "Breaking: a new headline");
+});
+
+test("summaries aren't asked for before the next snapshot is due, nor while the tab is hidden", async () => {
+    const page = await open(VIEWS);
+    visible(page, true);
+    const asked = page.requests.length;
+    await later(page, 2);  // Its snapshot isn't due for 5 minutes
+    assert.equal(page.requests.length, asked);
+    visible(page, false);
+    await later(page, 10);
+    assert.equal(page.requests.length, asked);
+    visible(page, true);
+    await later(page, 0);
+    assert.equal(page.requests.length, asked + 1);  // Shown again, past due: asked once
+    await later(page, 0.5);
+    assert.equal(page.requests.length, asked + 1);  // The same snapshot again: not asked every 30 s while it's late
+});
