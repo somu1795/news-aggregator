@@ -9,12 +9,17 @@ client still sets the headers (services/google.py, all of them: curl adds none o
 Chrome version differed from ours), keeps the cookies, decodes the answer and follows redirects,
 so a hop to a publisher goes through the public-only transport like any other request. The
 headers go out in Chrome's order. A request's "route" extension (services/google.py's Route), if any,
-names the proxy it goes through, and is told when the connection fails.
+names the proxy it goes through, is told when the connection fails, and has its own cookies: each
+connection (each address) is its own visitor to Google, the client's cookies neither sent nor given
+Google's there.
 """
 
 import httpx
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.errors import RequestsError
+
+# The Chrome imitated, newest curl_cffi has (0.17: 152): Google's headers name it (services/google.py)
+CHROME = "152"
 
 # Set by curl for the connection it makes: the client's would be wrong or duplicated
 _CURLS_OWN = {"host", "connection", "content-length", "transfer-encoding", "keep-alive"}
@@ -37,13 +42,17 @@ def _in_chromes_order(headers: httpx.Headers) -> list:
 class ChromeTransport(httpx.AsyncBaseTransport):
     def __init__(self) -> None:
         self._session = None  # Made in the event loop that uses it
+        self.impersonate = f"chrome{CHROME}"
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if self._session is None:
             # discard_cookies: the client's cookie jar is the only one, sent in its Cookie header
-            self._session = AsyncSession(impersonate="chrome", default_headers=False, discard_cookies=True)
+            self._session = AsyncSession(impersonate=self.impersonate, default_headers=False, discard_cookies=True)
         timeout = request.extensions.get("timeout", {}).get("read")
         route = request.extensions.get("route")
+        if route:  # Its own cookies, not the client's
+            request.headers.pop("cookie", None)
+            route.cookies.set_cookie_header(request)
         try:
             answer = await self._session.request(
                 request.method, str(request.url), headers=_in_chromes_order(request.headers),
@@ -55,10 +64,11 @@ class ChromeTransport(httpx.AsyncBaseTransport):
             if route:
                 route.failed()
             raise httpx.TransportError(str(e), request=request) from e
-        return httpx.Response(
-            answer.status_code, request=request, content=answer.content,
-            headers=[(k, v) for k, v in answer.headers.multi_items() if k.lower() != "transfer-encoding"],
-        )
+        headers = [(k, v) for k, v in answer.headers.multi_items() if k.lower() != "transfer-encoding"]
+        if route:  # Kept by the connection, not given to the client
+            route.cookies.extract_cookies(httpx.Response(answer.status_code, request=request, headers=headers))
+            headers = [(k, v) for k, v in headers if k.lower() != "set-cookie"]
+        return httpx.Response(answer.status_code, request=request, content=answer.content, headers=headers)
 
     async def aclose(self) -> None:
         if self._session is not None:

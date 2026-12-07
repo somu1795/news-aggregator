@@ -6,7 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 import pytest
 
-from services.chrome_transport import ChromeTransport
+from services import google
+from services.chrome_transport import CHROME, ChromeTransport
 from services.safe_fetch import public_client
 
 
@@ -63,6 +64,30 @@ async def test_an_answer_comes_back_decoded_once_and_its_cookies_go_to_the_clien
     assert _Handler.seen[1].get_all("cookie") == ["NID=abc"]  # Sent once, by the client: the session keeps none of its own
 
 
+async def test_each_connection_is_its_own_visitor_with_its_own_cookies(server):
+    """One visitor's cookies through four addresses, home and datacentre, every few seconds: no person does that (Dec 2026)."""
+    first, second = google.Route(), google.Route()
+    async with httpx.AsyncClient(transport=ChromeTransport()) as client:
+        client.cookies.set("NID", "the-clients")
+        await client.get(f"{server}/page", extensions=first.extensions)  # Google sets NID=abc
+        assert first.cookies.get("NID") == "abc" and client.cookies.get("NID") == "the-clients"
+        await client.get(f"{server}/page", extensions=second.extensions)
+        await client.get(f"{server}/page", extensions=first.extensions)
+    assert _Handler.seen[0].get_all("cookie") is None  # Not the client's
+    assert _Handler.seen[1].get_all("cookie") is None  # Nor the first connection's
+    assert _Handler.seen[2].get_all("cookie") == ["NID=abc"]  # Its own, which Google gave it on its first answer
+    assert len(list(first.cookies.jar)) == 1
+
+
+async def test_the_chrome_imitated_is_the_one_googles_headers_name():
+    """A user agent naming one Chrome over another Chrome's handshake is a bot's tell (Dec 2026)."""
+    assert f"Chrome/{CHROME}.0.0.0 " in google.PAGE_HEADERS["user-agent"]
+    assert f'"Google Chrome";v="{CHROME}"' in google.PAGE_HEADERS["sec-ch-ua"]
+    assert google.batch_headers("https://news.google.com/x")["user-agent"] == google.PAGE_HEADERS["user-agent"]
+    transport = ChromeTransport()
+    assert transport.impersonate == f"chrome{CHROME}"
+
+
 async def test_only_the_clients_headers_go_out_in_chromes_order(server):
     """curl's own (another Chrome version's hints, cache-control) contradicted ours (Dec 2026)."""
     async with httpx.AsyncClient(transport=ChromeTransport()) as client:
@@ -96,9 +121,10 @@ async def test_a_failed_connection_is_httpxs_error():
 
 
 class _Route:
-    """What a request's "route" extension holds (services/google.py's Route): its proxy, told when it fails."""
+    """What a request's "route" extension holds (services/google.py's Route): its proxy, told when it fails; its cookies."""
     def __init__(self, proxy):
         self.proxy = proxy
+        self.cookies = httpx.Cookies()
         self.failures = 0
 
     def failed(self):

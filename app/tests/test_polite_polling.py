@@ -476,7 +476,7 @@ async def test_a_google_feed_is_asked_as_chrome_opening_it(mock_redis):
     async with httpx.AsyncClient() as client:
         await FeedPoller(mock_redis, gates=[google.gate]).fetch(client, "Google News X", GOOGLE_FEED)
     asked = route.calls.last.request.headers
-    assert asked["user-agent"] == settings.BROWSER_USER_AGENT and asked["sec-fetch-mode"] == "navigate"
+    assert asked["user-agent"] == google.PAGE_HEADERS["user-agent"] and asked["sec-fetch-mode"] == "navigate"
     assert asked["accept-language"] == "en-US,en;q=0.9"  # As its links are asked: one visitor, not two
 
 

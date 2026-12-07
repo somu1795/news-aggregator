@@ -13,6 +13,7 @@ from structlog.testing import capture_logs
 
 from config import GoogleRoute, settings
 from services import google, links
+from services.chrome_transport import CHROME
 from services.feeds.poller import FeedPoller
 from services.google import is_google_link
 from services.links.google_news import RESOLVED_URL_PREFIX, decode_with_signature, resolve_link
@@ -324,7 +325,7 @@ async def test_requests_to_google_look_like_chrome_opening_the_link(mock_redis):
     async with httpx.AsyncClient() as client:
         assert await resolve_link(client, mock_redis, GOOGLE_URL) == PUBLISHER_URL
 
-    version = settings.BROWSER_USER_AGENT.split("Chrome/")[1].split(".")[0]
+    version = CHROME
     opened = page.calls.last.request.headers
     assert f'"Google Chrome";v="{version}"' in opened["sec-ch-ua"] and opened["sec-ch-ua-platform"] == '"Windows"'
     assert opened["sec-fetch-mode"] == "navigate" and opened["sec-fetch-site"] == "none"
@@ -333,7 +334,7 @@ async def test_requests_to_google_look_like_chrome_opening_the_link(mock_redis):
     asked = batch.calls.last.request.headers
     assert asked["origin"] == "https://news.google.com" and asked["referer"] == GOOGLE_URL  # Asked from the article's page
     assert asked["x-same-domain"] == "1" and asked["sec-fetch-mode"] == "cors" and asked["sec-fetch-site"] == "same-origin"
-    assert asked["user-agent"] == settings.BROWSER_USER_AGENT and asked["sec-ch-ua"] == opened["sec-ch-ua"]
+    assert asked["user-agent"] == opened["user-agent"] and asked["sec-ch-ua"] == opened["sec-ch-ua"]
 
 
 @respx.mock
@@ -400,22 +401,22 @@ async def test_the_fallback_asks_like_chrome_too(mock_redis):
     assert batch.calls.last.request.headers["origin"] == "https://news.google.com"
 
 
-@respx.mock
-async def test_googles_cookies_outlast_a_restart(mock_redis):
-    """A browser keeps Google's cookies; a restart made us a new visitor every time."""
-    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(
-        302, headers=[("Location", PUBLISHER_URL), ("Set-Cookie", "NID=abc; Domain=.google.com; Path=/; Max-Age=86400")]))
-    respx.get(PUBLISHER_URL).mock(return_value=httpx.Response(200, headers={"Set-Cookie": "session=x; Path=/"}))
-    async with httpx.AsyncClient() as client:
-        await resolve_link(client, mock_redis, GOOGLE_URL)
-    async with httpx.AsyncClient() as restarted:
-        await google.restore_cookies(restarted, mock_redis)
-        assert restarted.cookies.get("NID", domain=".google.com") == "abc"
-        assert [c.name for c in restarted.cookies.jar] == ["NID"]  # The publisher's aren't Google's to keep
-        other = "https://news.google.com/rss/articles/CBMiOther?oc=5"
-        asked = respx.get(other).mock(return_value=httpx.Response(302, headers={"Location": PUBLISHER_URL}))
-        await resolve_link(restarted, mock_redis, other)
-    assert "NID=abc" in asked.calls.last.request.headers["cookie"]
+async def test_each_connections_cookies_outlast_a_restart(mock_redis, monkeypatch):
+    """A browser keeps Google's cookies; a restart made us a new visitor every time. Each connection is its own."""
+    routes = [GoogleRoute(), GoogleRoute(proxy="http://egress-a:4750")]
+    monkeypatch.setattr(google, "gate", google.Gate(routes))
+    direct, proxied = google.gate.routes
+    direct.cookies.set("NID", "home", domain=".google.com")
+    proxied.cookies.set("NID", "away", domain=".google.com")
+    proxied.cookies.set("session", "x", domain="publisher.example")  # Not Google's to keep
+    await google.gate.remember(mock_redis)
+    assert "home" in await mock_redis.get("google-cookies")  # Direct keeps the visitor it was before
+
+    restarted = google.Gate(routes)
+    await restarted.restore(mock_redis)
+    assert restarted.routes[0].cookies.get("NID", domain=".google.com") == "home"
+    assert restarted.routes[1].cookies.get("NID", domain=".google.com") == "away"
+    assert [c.name for c in restarted.routes[1].cookies.jar] == ["NID"]
 
 
 @respx.mock

@@ -14,8 +14,9 @@ resolves (services/links), goes through one gate (`gate`):
   a row; kept in Redis for a restart. A connection that fails (its proxy down) is set aside for
   SET_ASIDE_SECONDS while another is open;
 - quiet minutes: closed for GOOGLE_QUIET_MINUTES after every hour and half hour;
-- one identity: what Chrome sends (the headers here; its TLS and HTTP/2, services/chrome_transport.py),
-  and Google's cookies, kept in Redis so a restarted refresher is the same visitor;
+- one identity: what Chrome sends (the headers here; its TLS and HTTP/2, services/chrome_transport.py,
+  the same Chrome version), and on each connection its own Google cookies (one visitor per address),
+  kept in Redis so a restarted refresher is the same visitors;
 - an hourly line in the log ("Google, the past hour"): requests by kind, new pauses, links resolved
   and still waiting, requests and pauses by connection; and each refusal's request, connection, how far
   into the refresh cycle it came, and how many answers Google gave there since its last refusal.
@@ -23,7 +24,8 @@ resolves (services/links), goes through one gate (`gate`):
 Until Dec 2026 feeds and link resolution each had their own pause and pace: Google saw two streams
 interleaved, and refused one about a minute after the other had been told to slow down (in about half
 of the 16 feed refusals on Dec 5). Until Dec 7, 2026 everything went out through one address, which Google
-refused after ~100 answers in a row whatever the pace, while it answered another connection's.
+refused after ~100 answers in a row whatever the pace, while it answered another connection's. Then, for
+a few hours, the connections shared one visitor's cookies, refused after 6 to 62 answers each.
 """
 
 import json
@@ -40,6 +42,7 @@ import structlog
 
 from config import GoogleRoute, settings
 from keys import GOOGLE_COOKIES_KEY
+from services.chrome_transport import CHROME
 from services.feeds.poller import HostLimits
 
 logger = structlog.get_logger(__name__)
@@ -88,6 +91,10 @@ class Route:
         self.booked = float("-inf")  # When it last took a turn (time.monotonic())
         self.set_aside_until = 0.0
         self.counts: Counter = Counter()  # Since the last report
+        self.cookies = httpx.Cookies()  # Google's to it (services/chrome_transport.py): each address its own visitor
+        # In Redis; direct's under the key all connections' shared before
+        self.cookies_key = GOOGLE_COOKIES_KEY if proxy is None else f"{GOOGLE_COOKIES_KEY}:{self.name}"
+        self.saved_cookies: Optional[str] = None  # As last written to Redis
 
     def paused(self) -> bool:
         return self.limits.paused(HOST)
@@ -191,14 +198,16 @@ class Gate:
         return False
 
     async def remember(self, redis_client: aioredis.Redis) -> None:
-        """Writes each connection's pause to Redis if it changed (HostLimits.remember)."""
+        """Writes each connection's pause (HostLimits.remember) and Google's cookies to Redis if they changed."""
         for route in self.routes:
             await route.limits.remember(redis_client, HOST)
+            await _remember_cookies(route, redis_client)
 
     async def restore(self, redis_client: aioredis.Redis) -> None:
-        """Takes up the pauses Google asked for before the refresher restarted."""
+        """Takes up the pauses Google asked for, and each connection's cookies, from before the refresher restarted."""
         for route in self.routes:
             await route.limits.restore(redis_client)
+            await _restore_cookies(route, redis_client)
 
     def report(self, waiting: int) -> None:
         """Once an hour: what was sent to Google, how it answered, how many links it resolved and how many wait."""
@@ -215,12 +224,12 @@ class Gate:
         self.reported = time.monotonic()
 
 
-# --- What Chrome sends (matching BROWSER_USER_AGENT's version and platform) ---
+# --- What Chrome sends (BROWSER_USER_AGENT's platform; the Chrome version services/chrome_transport.py imitates) ---
 # Only its user agent, with Python's other headers, was easy to tell from a browser. The headers are in
 # Chrome's order; services/chrome_transport.py keeps it, and adds none of its own.
 
-_USER_AGENT = settings.BROWSER_USER_AGENT
-_CHROME = re.search(r"Chrome/(\d+)", _USER_AGENT).group(1)
+_CHROME = CHROME
+_USER_AGENT = re.sub(r"Chrome/[\d.]+", f"Chrome/{_CHROME}.0.0.0", settings.BROWSER_USER_AGENT)
 _HINTS = {
     "sec-ch-ua": f'"Chromium";v="{_CHROME}", "Google Chrome";v="{_CHROME}", "Not_A Brand";v="99"',
     "sec-ch-ua-mobile": "?0",
@@ -263,43 +272,36 @@ def batch_headers(page_url: str) -> dict:
     }
 
 
-# --- Google's cookies ---
-
-_saved_cookies: Optional[str] = None  # As last written to Redis
+# --- Google's cookies, each connection's ---
 
 
-def _google_cookies(client: httpx.AsyncClient) -> list:
-    return [{"name": c.name, "value": c.value, "domain": c.domain, "path": c.path, "expires": c.expires,
-             "secure": c.secure} for c in client.cookies.jar if c.domain.lstrip(".").endswith("google.com")]
-
-
-async def remember_cookies(client: httpx.AsyncClient, redis_client: aioredis.Redis) -> None:
-    """Writes Google's cookies to Redis when they changed, so a restarted refresher is the same visitor, as a browser would be."""
-    global _saved_cookies
-    cookies = json.dumps(_google_cookies(client), sort_keys=True)
-    if cookies == _saved_cookies:
+async def _remember_cookies(route: Route, redis_client: aioredis.Redis) -> None:
+    """Writes the connection's Google cookies to Redis when they changed, so a restarted refresher is the same visitor, as a browser would be."""
+    cookies = json.dumps([{"name": c.name, "value": c.value, "domain": c.domain, "path": c.path, "expires": c.expires,
+                           "secure": c.secure} for c in route.cookies.jar if c.domain.lstrip(".").endswith("google.com")],
+                         sort_keys=True)
+    if cookies == route.saved_cookies:
         return
     try:
-        await redis_client.set(GOOGLE_COOKIES_KEY, cookies, ex=30 * 86400)
-        _saved_cookies = cookies
+        await redis_client.set(route.cookies_key, cookies, ex=30 * 86400)
+        route.saved_cookies = cookies
     except Exception as e:
         logger.debug("Google's cookies not saved (non-critical)", error=str(e))
 
 
-async def restore_cookies(client: httpx.AsyncClient, redis_client: aioredis.Redis) -> None:
-    """Takes up the cookies Google gave before a restart (unexpired ones)."""
-    global _saved_cookies
+async def _restore_cookies(route: Route, redis_client: aioredis.Redis) -> None:
+    """Takes up the cookies Google gave the connection before a restart (unexpired ones)."""
     try:
-        saved = await redis_client.get(GOOGLE_COOKIES_KEY)
+        saved = await redis_client.get(route.cookies_key)
         for c in json.loads(saved) if saved else []:
             if c["expires"] is not None and c["expires"] < time.time():
                 continue
-            client.cookies.jar.set_cookie(Cookie(
+            route.cookies.jar.set_cookie(Cookie(
                 0, c["name"], c["value"], None, False, c["domain"], True, c["domain"].startswith("."), c["path"], True,
                 c["secure"], c["expires"], False, None, None, {}))
-        _saved_cookies = saved
+        route.saved_cookies = saved
     except Exception as e:
-        logger.warning("Google's cookies not restored", error=str(e))
+        logger.warning("Google's cookies not restored", error=str(e), connection=route.name)
 
 
 gate = Gate(settings.GOOGLE_ROUTES)

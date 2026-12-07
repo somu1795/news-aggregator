@@ -225,8 +225,7 @@ async def resolve_link(client: httpx.AsyncClient, redis_client: aioredis.Redis, 
     try:
         return await _resolve_link(client, redis_client, url)
     finally:
-        await google.gate.remember(redis_client)  # If Google paused it (or a pause was forgotten), for a restart
-        await google.remember_cookies(client, redis_client)
+        await google.gate.remember(redis_client)  # If Google paused it (or a pause was forgotten), and its cookies, for a restart
 
 
 async def _resolve_link(client: httpx.AsyncClient, redis_client: aioredis.Redis, url: str) -> str:

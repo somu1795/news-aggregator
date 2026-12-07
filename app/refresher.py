@@ -274,8 +274,7 @@ async def run() -> None:
         # What it remembers about each feed and host, for the refresher's whole life; Google's feeds through its gate
         poller = FeedPoller(redis_client, gates=[google.gate])
         await poller.restore(redis_client)  # Pauses hosts asked for before a restart
-        await google.gate.restore(redis_client)
-        await google.restore_cookies(http_client, redis_client)  # The same visitor to Google as before
+        await google.gate.restore(redis_client)  # Its pauses, and the same visitors to Google as before
         # Google links, resolved in the background (kept referenced, or the task could be collected)
         resolver = asyncio.create_task(links.run(http_client, redis_client))
         first = await until_first_cycle(redis_client)
