@@ -9,7 +9,7 @@ import httpx
 import pytest
 import respx
 
-from config import settings
+from config import GoogleRoute, Settings, settings
 from services import google, links
 from services.feeds import poller as poller_module
 from services.feeds import status
@@ -301,10 +301,11 @@ def test_a_google_refusal_says_what_was_refused_and_when(monkeypatch):
         google.gate.answer(refused)
     assert logs[0]["answers_before"] == 1
 
-# --- Google through a second internet connection (GOOGLE_PROXY): Google refused our one address after ~100
+# --- Google through other internet connections (GOOGLE_ROUTES): Google refused our one address after ~100
 # answers in a row, whatever the pace (Dec 2026), and answered another connection's while it did ---
 
 PROXY = "http://google-egress:4750"
+TWO = [GoogleRoute(), GoogleRoute(proxy=PROXY)]
 
 
 def via(route, status, url=GOOGLE_FEED):
@@ -312,7 +313,7 @@ def via(route, status, url=GOOGLE_FEED):
 
 
 async def test_with_a_second_connection_googles_requests_take_turns_between_them():
-    gate = google.Gate([PROXY])
+    gate = google.Gate(TWO)
     assert [route.name for route in gate.routes] == ["direct", "google-egress"]
     assert [(await gate.turn("feed")).name for _ in range(4)] == ["direct", "google-egress", "direct", "google-egress"]
 
@@ -320,14 +321,14 @@ async def test_with_a_second_connection_googles_requests_take_turns_between_them
 async def test_each_connection_keeps_its_own_pace(monkeypatch):
     monkeypatch.setattr(settings, "GOOGLE_GAP_SECONDS", 0.1)
     monkeypatch.setattr(settings, "GOOGLE_GAP_MAX_SECONDS", 0.1)
-    gate = google.Gate([PROXY])
+    gate = google.Gate(TWO)
     started = time.monotonic()
     await asyncio.gather(*(gate.turn("feed") for _ in range(4)))
     assert 0.09 <= time.monotonic() - started < 0.19  # Two turns on each, one gap apart: not three gaps on one
 
 
 async def test_a_refusal_pauses_only_the_connection_it_came_through():
-    gate = google.Gate([PROXY])
+    gate = google.Gate(TWO)
     direct, other = gate.routes
     assert gate.answer(via(direct, 429))
     assert not gate.paused()
@@ -338,7 +339,7 @@ async def test_a_refusal_pauses_only_the_connection_it_came_through():
 
 async def test_a_links_second_request_waits_for_its_first_ones_connection():
     """An article's page asks for the publisher's link from where it was opened: one visitor, one address."""
-    gate = google.Gate([PROXY])
+    gate = google.Gate(TWO)
     direct, other = gate.routes
     await gate.turn("link")  # Direct's turn
     assert await gate.turn("link", direct) is direct
@@ -347,7 +348,7 @@ async def test_a_links_second_request_waits_for_its_first_ones_connection():
 
 
 async def test_a_connection_that_fails_is_set_aside_while_another_answers(monkeypatch):
-    gate = google.Gate([PROXY])
+    gate = google.Gate(TWO)
     direct, other = gate.routes
     other.failed()  # The second connection or its proxy is down
     assert [await gate.turn("feed") for _ in range(3)] == [direct] * 3
@@ -363,17 +364,17 @@ async def test_the_only_connection_is_used_even_after_it_failed():
 
 
 async def test_each_connections_pause_outlasts_a_restart(mock_redis):
-    gate = google.Gate([PROXY])
+    gate = google.Gate(TWO)
     gate.answer(via(gate.routes[1], 429))
     await gate.remember(mock_redis)
-    restarted = google.Gate([PROXY])
+    restarted = google.Gate(TWO)
     await restarted.restore(mock_redis)
     assert restarted.routes[1].paused() and not restarted.routes[0].paused()
     assert await mock_redis.keys("host-pause:google:*") == []  # The direct connection's pause is kept apart
 
 
 def test_a_refusal_and_the_hourly_line_say_which_connection(monkeypatch):
-    gate = google.Gate([PROXY])
+    gate = google.Gate(TWO)
     with capture_logs() as logs:
         gate.answer(via(gate.routes[1], 429))
     assert logs[0]["connection"] == "google-egress"
@@ -385,9 +386,37 @@ def test_a_refusal_and_the_hourly_line_say_which_connection(monkeypatch):
     assert logs[0]["connections"] == {"direct": {"requests": 3, "pauses": 0}, "google-egress": {"requests": 0, "pauses": 1}}
 
 
+async def test_any_number_of_connections_take_turns():
+    gate = google.Gate(TWO + [GoogleRoute(proxy="http://third-egress:4750")])
+    assert [(await gate.turn("feed")).name for _ in range(6)] == ["direct", "google-egress", "third-egress"] * 2
+
+
+async def test_a_preferred_connection_takes_every_turn_and_the_others_stand_in_while_it_cannot():
+    gate = google.Gate([GoogleRoute(priority=1), GoogleRoute(proxy=PROXY), GoogleRoute(proxy="http://third-egress:4750")])
+    direct, preferred, other = gate.routes
+    assert {await gate.turn("feed") for _ in range(4)} == {preferred, other}  # The two preferred share the turns
+    preferred.failed()
+    assert [await gate.turn("feed") for _ in range(2)] == [other, other]
+    gate.answer(via(other, 429))
+    assert [await gate.turn("feed") for _ in range(2)] == [direct, direct]  # Both preferred out: the stand-in
+
+
+def test_two_connections_through_one_proxy_host_are_refused():
+    """Their pauses would share one Redis key."""
+    with pytest.raises(ValueError):
+        google.Gate([GoogleRoute(proxy=PROXY), GoogleRoute(proxy="http://google-egress:4751")])
+
+
+def test_the_connections_are_read_from_the_environment(monkeypatch):
+    monkeypatch.setenv("GOOGLE_ROUTES", '[{}, {"proxy": "http://google-egress:4750", "priority": 1}]')
+    assert Settings().GOOGLE_ROUTES == [GoogleRoute(), GoogleRoute(proxy=PROXY, priority=1)]
+    monkeypatch.delenv("GOOGLE_ROUTES")
+    assert Settings().GOOGLE_ROUTES == [GoogleRoute()]  # Direct only, as before
+
+
 @respx.mock
 async def test_google_feeds_go_through_either_connection(mock_redis, monkeypatch):
-    monkeypatch.setattr(google, "gate", google.Gate([PROXY]))
+    monkeypatch.setattr(google, "gate", google.Gate(TWO))
     feed = respx.get(url__startswith="https://news.google.com/rss/").mock(return_value=httpx.Response(200, content=rss("g")))
     feeds = [SimpleNamespace(name=f"Google {i}", url=f"https://news.google.com/rss/{i}") for i in range(2)]
     async with httpx.AsyncClient() as client:

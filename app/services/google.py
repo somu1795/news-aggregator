@@ -1,8 +1,11 @@
 """
 Everything the refresher sends to Google News (news.google.com), its feeds and the links it
 resolves (services/links), goes through one gate (`gate`):
-- its connections (Route): direct, and through GOOGLE_PROXY if set (another internet connection, another
-  address), each request taking the open one whose turn comes first; a link's two requests take one;
+- its connections (Route, from GOOGLE_ROUTES): direct, and through proxies on other internet connections
+  (other addresses). Each request takes the open connection whose turn comes first among those of the
+  lowest priority (equals share the turns); higher ones stand in while every lower one is paused or set
+  aside. Gate._candidates is that choice, the one place a balancing or priority rule changes. A link's
+  two requests take one connection;
 - one pace on each: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random
   (a person's clicks aren't a clock's ticks), feeds and links taking turns (the link resolver also
   rests between links, services/links);
@@ -35,7 +38,7 @@ import httpx
 import redis.asyncio as aioredis
 import structlog
 
-from config import settings
+from config import GoogleRoute, settings
 from keys import GOOGLE_COOKIES_KEY
 from services.feeds.poller import HostLimits
 
@@ -73,8 +76,9 @@ class Route:
     extension, which services/chrome_transport.py follows and tells when the connection fails.
     """
 
-    def __init__(self, proxy: Optional[str] = None) -> None:
+    def __init__(self, proxy: Optional[str] = None, priority: int = 0) -> None:
         self.proxy = proxy
+        self.priority = priority
         self.name = httpx.URL(proxy).host if proxy else "direct"
         # The direct connection's pause keeps the Redis key it had before there were others
         self.limits = HostLimits("google" if proxy is None else f"google-{self.name}", forgive_after=FORGIVE_AFTER)
@@ -101,8 +105,11 @@ class Route:
 class Gate:
     host = HOST
 
-    def __init__(self, proxies: Iterable[str] = ()) -> None:
-        self.routes = [Route()] + [Route(proxy) for proxy in proxies]
+    def __init__(self, routes: Iterable[GoogleRoute] = (GoogleRoute(),)) -> None:
+        self.routes = [Route(route.proxy, route.priority) for route in routes]
+        names = [route.name for route in self.routes]
+        if not names or len(set(names)) < len(names):  # Their pauses are kept in Redis by name
+            raise ValueError(f"Google's connections need distinct names (proxy hosts): {names}")
         self.counts: Counter = Counter()  # Since the last report
         self.reported = time.monotonic()
         self.cycle_started: Optional[float] = None  # When the refresh cycle under way started (time.monotonic())
@@ -113,22 +120,29 @@ class Gate:
         """Whether nothing may be sent to Google: every connection paused, or a quiet minute."""
         return quiet() or all(route.paused() for route in self.routes)
 
-    def open_routes(self) -> int:
-        """How many connections may be asked now (at least 1)."""
-        return max(1, sum(not route.paused() and not route.set_aside() for route in self.routes))
+    def sharing(self) -> int:
+        """How many connections share the turns now (at least 1): the link resolver's rest is shared between them."""
+        return max(1, len(self._candidates()))
 
     def start_cycle(self) -> None:
         """Notes that a refresh cycle starts, for the refusal log's `into_cycle`."""
         self.cycle_started = time.monotonic()
 
-    def _next_route(self) -> Optional[Route]:
-        """The open connection whose turn comes first (on a tie, the one that waited longest); one set aside only if no other is open."""
+    def _candidates(self) -> list:
+        """
+        The connections that share the turns now: the open ones (not paused; set aside only if all are)
+        of the lowest priority among them.
+        """
         open_routes = [route for route in self.routes if not route.paused()]
-        candidates = [route for route in open_routes if not route.set_aside()] or open_routes
-        if not candidates:
-            return None
+        usable = [route for route in open_routes if not route.set_aside()] or open_routes
+        first = min((route.priority for route in usable), default=None)
+        return [route for route in usable if route.priority == first]
+
+    def _next_route(self) -> Optional[Route]:
+        """Of the connections sharing the turns, the one whose turn comes first (on a tie, the one that waited longest)."""
         now = time.monotonic()
-        return min(candidates, key=lambda route: (max(now, route.limits.next_turn.get(HOST, now)), route.booked))
+        return min(self._candidates(), default=None,
+                   key=lambda route: (max(now, route.limits.next_turn.get(HOST, now)), route.booked))
 
     async def turn(self, kind: str, route: Optional[Route] = None) -> Optional[Route]:
         """
@@ -285,4 +299,4 @@ async def restore_cookies(client: httpx.AsyncClient, redis_client: aioredis.Redi
         logger.warning("Google's cookies not restored", error=str(e))
 
 
-gate = Gate([settings.GOOGLE_PROXY] if settings.GOOGLE_PROXY else [])
+gate = Gate(settings.GOOGLE_ROUTES)

@@ -11,7 +11,7 @@ import pytest
 import respx
 from structlog.testing import capture_logs
 
-from config import settings
+from config import GoogleRoute, settings
 from services import google, links
 from services.feeds.poller import FeedPoller
 from services.google import is_google_link
@@ -338,7 +338,7 @@ async def test_requests_to_google_look_like_chrome_opening_the_link(mock_redis):
 
 @respx.mock
 async def test_a_links_page_and_its_request_for_the_publisher_go_through_one_connection(mock_redis, monkeypatch):
-    monkeypatch.setattr(google, "gate", google.Gate(["http://google-egress:4750"]))
+    monkeypatch.setattr(google, "gate", google.Gate([GoogleRoute(), GoogleRoute(proxy="http://google-egress:4750")]))
     await google.gate.turn("feed")  # The direct connection's turn: the link goes through the other
     page = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(200, text=PAGE_WITH_PAYLOAD))
     batch = respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(PUBLISHER_URL)))
@@ -350,7 +350,7 @@ async def test_a_links_page_and_its_request_for_the_publisher_go_through_one_con
 
 @respx.mock
 async def test_the_fallbacks_two_requests_go_through_one_connection_too(mock_redis, monkeypatch):
-    monkeypatch.setattr(google, "gate", google.Gate(["http://google-egress:4750"]))
+    monkeypatch.setattr(google, "gate", google.Gate([GoogleRoute(), GoogleRoute(proxy="http://google-egress:4750")]))
     await google.gate.turn("feed")
     respx.get(ARTICLE_PAGE).mock(return_value=httpx.Response(200, text=PAGE_WITH_SIGNATURE))
     batch = respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(PUBLISHER_URL)))
@@ -361,7 +361,7 @@ async def test_the_fallbacks_two_requests_go_through_one_connection_too(mock_red
 
 async def test_the_resolvers_rest_is_shared_by_the_open_connections(mock_redis, monkeypatch):
     """Two connections, each at the pace one had: twice the links, each address asked as often as before."""
-    monkeypatch.setattr(google, "gate", google.Gate(["http://google-egress:4750"]))
+    monkeypatch.setattr(google, "gate", google.Gate([GoogleRoute(), GoogleRoute(proxy="http://google-egress:4750")]))
     monkeypatch.setattr(settings, "GOOGLE_LINK_REST_SECONDS", 20.0)
     monkeypatch.setattr(settings, "GOOGLE_LINK_REST_MAX_SECONDS", 20.0)
     rests = []
@@ -380,6 +380,14 @@ async def test_the_resolvers_rest_is_shared_by_the_open_connections(mock_redis, 
     await links.apply_resolved(mock_redis, headlines, "main")
     await links.resolve_waiting(None, mock_redis)
     assert rests == [10.0, 10.0, 20.0, 20.0]
+
+
+async def test_a_stand_in_connection_does_not_shorten_the_resolvers_rest(mock_redis, monkeypatch):
+    """Only the connections sharing the turns share the rest: a stand-in one isn't asked meanwhile."""
+    monkeypatch.setattr(google, "gate", google.Gate([GoogleRoute(), GoogleRoute(proxy="http://google-egress:4750", priority=1)]))
+    assert google.gate.sharing() == 1
+    google.gate.routes[0].failed()
+    assert google.gate.sharing() == 1  # Now the stand-in alone
 
 
 @respx.mock

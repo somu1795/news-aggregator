@@ -106,7 +106,7 @@ class _Route:
 
 
 async def test_a_request_goes_through_its_routes_proxy(server):
-    """Google asked through another internet connection's proxy (GOOGLE_PROXY): here the local server plays the proxy."""
+    """Google asked through another internet connection's proxy (GOOGLE_ROUTES): here the local server plays the proxy."""
     async with httpx.AsyncClient(transport=ChromeTransport()) as client:
         response = await client.get("http://upstream.example/page", extensions={"route": _Route(server)})
     assert response.status_code == 200 and _Handler.paths == ["http://upstream.example/page"]
