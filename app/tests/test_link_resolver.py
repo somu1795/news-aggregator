@@ -129,7 +129,7 @@ async def test_google_asking_to_slow_down_pauses_resolution_without_retries(mock
 
     assert page.call_count == 1 and not fallback_page.called and not other_page.called
     assert [e["event"] for e in logs if e["log_level"] == "warning"] == [
-        "Google asked us to slow down, pausing everything sent to it"]  # Once, not once per link left
+        "Google asked us to slow down, pausing what goes through that connection"]  # Once, not once per link left
     assert await mock_redis.get(f"{RESOLVED_URL_PREFIX}{GOOGLE_URL}") is None
 
 
@@ -164,7 +164,7 @@ async def test_one_answer_after_googles_pause_does_not_forgive_it(mock_redis, mo
         assert await resolve_link(client, mock_redis, other) == PUBLISHER_URL  # One answer after the pause
         await resolve_link(client, mock_redis, third)  # Refused again: the second strike
     assert google.FORGIVE_AFTER > 1
-    assert google.gate.limits.backoff["news.google.com"].until - now == pytest.approx(
+    assert google.gate.routes[0].limits.backoff["news.google.com"].until - now == pytest.approx(
         2 * app_settings.FEED_BACKOFF_SECONDS, abs=1)
 
 
@@ -334,6 +334,52 @@ async def test_requests_to_google_look_like_chrome_opening_the_link(mock_redis):
     assert asked["origin"] == "https://news.google.com" and asked["referer"] == GOOGLE_URL  # Asked from the article's page
     assert asked["x-same-domain"] == "1" and asked["sec-fetch-mode"] == "cors" and asked["sec-fetch-site"] == "same-origin"
     assert asked["user-agent"] == settings.BROWSER_USER_AGENT and asked["sec-ch-ua"] == opened["sec-ch-ua"]
+
+
+@respx.mock
+async def test_a_links_page_and_its_request_for_the_publisher_go_through_one_connection(mock_redis, monkeypatch):
+    monkeypatch.setattr(google, "gate", google.Gate(["http://google-egress:4750"]))
+    await google.gate.turn("feed")  # The direct connection's turn: the link goes through the other
+    page = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(200, text=PAGE_WITH_PAYLOAD))
+    batch = respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(PUBLISHER_URL)))
+    async with httpx.AsyncClient() as client:
+        assert await resolve_link(client, mock_redis, GOOGLE_URL) == PUBLISHER_URL
+    assert page.calls.last.request.extensions["route"].name == "google-egress"
+    assert batch.calls.last.request.extensions["route"].name == "google-egress"
+
+
+@respx.mock
+async def test_the_fallbacks_two_requests_go_through_one_connection_too(mock_redis, monkeypatch):
+    monkeypatch.setattr(google, "gate", google.Gate(["http://google-egress:4750"]))
+    await google.gate.turn("feed")
+    respx.get(ARTICLE_PAGE).mock(return_value=httpx.Response(200, text=PAGE_WITH_SIGNATURE))
+    batch = respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(PUBLISHER_URL)))
+    async with httpx.AsyncClient() as client:
+        assert await decode_with_signature(client, GOOGLE_URL) == PUBLISHER_URL
+    assert batch.calls.last.request.extensions["route"].name == "google-egress"
+
+
+async def test_the_resolvers_rest_is_shared_by_the_open_connections(mock_redis, monkeypatch):
+    """Two connections, each at the pace one had: twice the links, each address asked as often as before."""
+    monkeypatch.setattr(google, "gate", google.Gate(["http://google-egress:4750"]))
+    monkeypatch.setattr(settings, "GOOGLE_LINK_REST_SECONDS", 20.0)
+    monkeypatch.setattr(settings, "GOOGLE_LINK_REST_MAX_SECONDS", 20.0)
+    rests = []
+
+    async def sleep(seconds):
+        rests.append(seconds)
+    monkeypatch.setattr(links.asyncio, "sleep", sleep)
+
+    async def resolved(client, redis_client, link):
+        return "https://publisher.example/" + link[-1]
+    monkeypatch.setattr(links, "resolve_link", resolved)
+    headlines = [{"link": f"https://news.google.com/rss/articles/CBMi{i}", "published": i} for i in (1, 2, 3)]
+    await links.apply_resolved(mock_redis, headlines, "main")
+    await links.resolve_waiting(None, mock_redis)
+    google.gate.answer(httpx.Response(429, request=httpx.Request("GET", GOOGLE_URL, extensions={"route": google.gate.routes[1]})))
+    await links.apply_resolved(mock_redis, headlines, "main")
+    await links.resolve_waiting(None, mock_redis)
+    assert rests == [10.0, 10.0, 20.0, 20.0]
 
 
 @respx.mock

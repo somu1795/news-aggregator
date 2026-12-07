@@ -1,21 +1,26 @@
 """
 Everything the refresher sends to Google News (news.google.com), its feeds and the links it
 resolves (services/links), goes through one gate (`gate`):
-- one pace: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random
+- its connections (Route): direct, and through GOOGLE_PROXY if set (another internet connection, another
+  address), each request taking the open one whose turn comes first; a link's two requests take one;
+- one pace on each: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random
   (a person's clicks aren't a clock's ticks), feeds and links taking turns (the link resolver also
   rests between links, services/links);
-- one pause: a 429/503 to either pauses both (Retry-After, or 10 min doubling up to 2 h), its
-  strikes forgotten only after FORGIVE_AFTER answers in a row; kept in Redis for a restart;
+- one pause on each: a 429/503 to a feed or a link pauses everything through that connection
+  (Retry-After, or 10 min doubling up to 2 h), its strikes forgotten only after FORGIVE_AFTER answers in
+  a row; kept in Redis for a restart. A connection that fails (its proxy down) is set aside for
+  SET_ASIDE_SECONDS while another is open;
 - quiet minutes: closed for GOOGLE_QUIET_MINUTES after every hour and half hour;
 - one identity: what Chrome sends (the headers here; its TLS and HTTP/2, services/chrome_transport.py),
   and Google's cookies, kept in Redis so a restarted refresher is the same visitor;
 - an hourly line in the log ("Google, the past hour"): requests by kind, new pauses, links resolved
-  and still waiting; and each refusal's request, how far into the refresh cycle it came, and how many
-  answers Google gave since its last refusal.
+  and still waiting, requests and pauses by connection; and each refusal's request, connection, how far
+  into the refresh cycle it came, and how many answers Google gave there since its last refusal.
 
 Until Dec 2026 feeds and link resolution each had their own pause and pace: Google saw two streams
 interleaved, and refused one about a minute after the other had been told to slow down (in about half
-of the 16 feed refusals on Dec 5).
+of the 16 feed refusals on Dec 5). Until Dec 7, 2026 everything went out through one address, which Google
+refused after ~100 answers in a row whatever the pace, while it answered another connection's.
 """
 
 import json
@@ -24,7 +29,7 @@ import re
 import time
 from collections import Counter
 from http.cookiejar import Cookie
-from typing import Optional
+from typing import Iterable, Optional
 
 import httpx
 import redis.asyncio as aioredis
@@ -41,6 +46,7 @@ HOST = "news.google.com"
 # Dec 2026): forgiven after one answer, its pauses kept restarting at 10 min. Forgiven after about a
 # refresh's worth of answers, they keep doubling.
 FORGIVE_AFTER = 50
+SET_ASIDE_SECONDS = 300  # A connection that failed (services/chrome_transport.py), while another is open
 
 
 def is_google_link(url: str) -> bool:
@@ -60,65 +66,122 @@ def quiet() -> bool:
     return time.time() // 60 % 30 < settings.GOOGLE_QUIET_MINUTES
 
 
+class Route:
+    """
+    One connection to Google: direct, or through a proxy (an HTTP proxy on another internet connection),
+    with its own pace, pause and count of answers. A request sent through it carries it as its "route"
+    extension, which services/chrome_transport.py follows and tells when the connection fails.
+    """
+
+    def __init__(self, proxy: Optional[str] = None) -> None:
+        self.proxy = proxy
+        self.name = httpx.URL(proxy).host if proxy else "direct"
+        # The direct connection's pause keeps the Redis key it had before there were others
+        self.limits = HostLimits("google" if proxy is None else f"google-{self.name}", forgive_after=FORGIVE_AFTER)
+        self.extensions = {"route": self}
+        self.answers = 0  # Google's answers through it since it last refused
+        self.booked = float("-inf")  # When it last took a turn (time.monotonic())
+        self.set_aside_until = 0.0
+        self.counts: Counter = Counter()  # Since the last report
+
+    def paused(self) -> bool:
+        return self.limits.paused(HOST)
+
+    def set_aside(self) -> bool:
+        return time.monotonic() < self.set_aside_until
+
+    def failed(self) -> None:
+        """Its connection failed: the others go first for SET_ASIDE_SECONDS."""
+        if not self.set_aside():
+            logger.warning("Google not reached through a connection, the others go first meanwhile",
+                           connection=self.name, seconds=SET_ASIDE_SECONDS)
+        self.set_aside_until = time.monotonic() + SET_ASIDE_SECONDS
+
+
 class Gate:
     host = HOST
 
-    def __init__(self) -> None:
-        self.limits = HostLimits("google", forgive_after=FORGIVE_AFTER)
+    def __init__(self, proxies: Iterable[str] = ()) -> None:
+        self.routes = [Route()] + [Route(proxy) for proxy in proxies]
         self.counts: Counter = Counter()  # Since the last report
         self.reported = time.monotonic()
         self.cycle_started: Optional[float] = None  # When the refresh cycle under way started (time.monotonic())
-        self.answers = 0  # Google's answers since it last refused
         # What a feed request sends (services/feeds/poller.py): Chrome opening the feed's address
         self.headers = PAGE_HEADERS
 
     def paused(self) -> bool:
-        return self.limits.paused(HOST) or quiet()
+        """Whether nothing may be sent to Google: every connection paused, or a quiet minute."""
+        return quiet() or all(route.paused() for route in self.routes)
+
+    def open_routes(self) -> int:
+        """How many connections may be asked now (at least 1)."""
+        return max(1, sum(not route.paused() and not route.set_aside() for route in self.routes))
 
     def start_cycle(self) -> None:
         """Notes that a refresh cycle starts, for the refusal log's `into_cycle`."""
         self.cycle_started = time.monotonic()
 
-    async def turn(self, kind: str) -> bool:
-        """Waits for the next request's turn ("feed" or "link"); False, and nothing to send, if Google is paused."""
-        if self.paused():
-            return False
-        await self.limits.take_turn(HOST, random.uniform(settings.GOOGLE_GAP_SECONDS, settings.GOOGLE_GAP_MAX_SECONDS))
-        if self.paused():  # Told to slow down while waiting
-            return False
+    def _next_route(self) -> Optional[Route]:
+        """The open connection whose turn comes first (on a tie, the one that waited longest); one set aside only if no other is open."""
+        open_routes = [route for route in self.routes if not route.paused()]
+        candidates = [route for route in open_routes if not route.set_aside()] or open_routes
+        if not candidates:
+            return None
+        now = time.monotonic()
+        return min(candidates, key=lambda route: (max(now, route.limits.next_turn.get(HOST, now)), route.booked))
+
+    async def turn(self, kind: str, route: Optional[Route] = None) -> Optional[Route]:
+        """
+        Waits for the next request's turn ("feed" or "link"), on `route` if given (a link's second request),
+        else on whichever connection's comes first. Returns the connection to send it through (its
+        `extensions`), or None, and nothing to send, if Google is paused there.
+        """
+        route = route or self._next_route()
+        if route is None or route.paused() or quiet():
+            return None
+        route.booked = time.monotonic()
+        await route.limits.take_turn(HOST, random.uniform(settings.GOOGLE_GAP_SECONDS, settings.GOOGLE_GAP_MAX_SECONDS))
+        if route.paused() or quiet():  # Told to slow down while waiting
+            return None
         self.counts[kind] += 1
-        return True
+        route.counts["requests"] += 1
+        return route
 
     def answer(self, response: httpx.Response, **about) -> bool:
         """
-        Notes Google's answer. True if it refused (429/503), pausing everything sent to it. An answer
-        from elsewhere (a publisher a link led to) isn't Google's and counts for nothing.
+        Notes Google's answer. True if it refused (429/503), pausing everything sent through that connection.
+        An answer from elsewhere (a publisher a link led to) isn't Google's and counts for nothing.
         """
         if response.url.host != HOST:
             return False
+        route = response.request.extensions.get("route") or self.routes[0]
         if response.status_code in (429, 503):
-            already = self.limits.paused(HOST)  # An answer to a request sent before the pause began
-            seconds = self.limits.back_off(HOST, response)
+            already = route.paused()  # An answer to a request sent before the pause began
+            seconds = route.limits.back_off(HOST, response)
             if not already:
                 self.counts["pauses"] += 1
                 self.counts["paused_minutes"] += round(seconds / 60)
+                route.counts["pauses"] += 1
             into_cycle = None if self.cycle_started is None else round(time.monotonic() - self.cycle_started)
-            logger.warning("Google asked us to slow down, pausing everything sent to it", status=response.status_code,
-                           seconds=round(seconds), asked=f"{response.request.method} {response.request.url.path[:60]}",
-                           into_cycle=into_cycle, answers_before=self.answers, **about)
-            self.answers = 0
+            logger.warning("Google asked us to slow down, pausing what goes through that connection",
+                           status=response.status_code, seconds=round(seconds), connection=route.name,
+                           asked=f"{response.request.method} {response.request.url.path[:60]}",
+                           into_cycle=into_cycle, answers_before=route.answers, **about)
+            route.answers = 0
             return True
-        self.answers += 1
-        self.limits.answered(HOST)
+        route.answers += 1
+        route.limits.answered(HOST)
         return False
 
     async def remember(self, redis_client: aioredis.Redis) -> None:
-        """Writes Google's pause to Redis if it changed (HostLimits.remember)."""
-        await self.limits.remember(redis_client, HOST)
+        """Writes each connection's pause to Redis if it changed (HostLimits.remember)."""
+        for route in self.routes:
+            await route.limits.remember(redis_client, HOST)
 
     async def restore(self, redis_client: aioredis.Redis) -> None:
-        """Takes up a pause Google asked for before the refresher restarted."""
-        await self.limits.restore(redis_client)
+        """Takes up the pauses Google asked for before the refresher restarted."""
+        for route in self.routes:
+            await route.limits.restore(redis_client)
 
     def report(self, waiting: int) -> None:
         """Once an hour: what was sent to Google, how it answered, how many links it resolved and how many wait."""
@@ -126,8 +189,12 @@ class Gate:
             return
         logger.info("Google, the past hour", feeds=self.counts["feed"], links=self.counts["link"],
                     pauses=self.counts["pauses"], paused_minutes=self.counts["paused_minutes"],
-                    resolved=self.counts["resolved"], waiting=waiting)
+                    resolved=self.counts["resolved"], waiting=waiting,
+                    connections={route.name: {"requests": route.counts["requests"], "pauses": route.counts["pauses"]}
+                                 for route in self.routes})
         self.counts.clear()
+        for route in self.routes:
+            route.counts.clear()
         self.reported = time.monotonic()
 
 
@@ -218,4 +285,4 @@ async def restore_cookies(client: httpx.AsyncClient, redis_client: aioredis.Redi
         logger.warning("Google's cookies not restored", error=str(e))
 
 
-gate = Gate()
+gate = Gate([settings.GOOGLE_PROXY] if settings.GOOGLE_PROXY else [])

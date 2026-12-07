@@ -243,10 +243,11 @@ class FeedPoller(HostLimits):
         self.dirty.add(url)
         await asyncio.sleep(random.uniform(0, settings.FEED_JITTER_SECONDS))
         for attempt in range(settings.FETCH_RETRIES):
-            if not await self._turn(host):  # Told to slow down while waiting
+            turn = await self._turn(host)
+            if not turn:  # Told to slow down while waiting
                 return state.items
             try:
-                response = await self._ask(client, source_name, url, state, host)
+                response = await self._ask(client, source_name, url, state, host, turn)
                 if response is None:  # Told to slow down while waiting to ask again
                     return state.items
                 if await self._slowed_down(host, response, source_name):
@@ -293,7 +294,7 @@ class FeedPoller(HostLimits):
         return headlines
 
     async def _ask(self, client: httpx.AsyncClient, source_name: str, url: str, state: _FeedState,
-                   host: str) -> Optional[httpx.Response]:
+                   host: str, turn) -> Optional[httpx.Response]:
         """
         Asks for a feed as the client it last answered: a browser (BROWSER_USER_AGENT), or a plain HTTP
         client (httpx's own User-Agent). Refused (_refused), it asks once more at once as the other, and
@@ -301,10 +302,10 @@ class FeedPoller(HostLimits):
         client calling itself Chrome without being one (403; over HTTP/2 an error httpx reports as a
         protocol error) and Hacker News answers it 419, while Balkan Insight and Colombia One refuse a
         plain client. None if the host is paused while this waits its turn to ask again. A host with a
-        gate is asked once, as its gate says.
+        gate is asked once, as its gate says, through the connection its turn came on (`turn`).
         """
         if host in self.gates:
-            return await self._get(client, url, state, host)
+            return await self._get(client, url, state, host, turn.extensions)
         try:
             response = await self._get(client, url, state, host)
             if not _refused(response.status_code):
@@ -321,8 +322,11 @@ class FeedPoller(HostLimits):
         gate = self.gates.get(host)
         return gate.paused() if gate else self.paused(host)
 
-    async def _turn(self, host: str) -> bool:
-        """Waits for the next request to this host's turn; False if it's paused meanwhile."""
+    async def _turn(self, host: str):
+        """
+        Waits for the next request to this host's turn; falsy if it's paused meanwhile. A gate's turn
+        is the connection to send it through (services/google.py's Route).
+        """
         gate = self.gates.get(host)
         if gate:
             return await gate.turn("feed")
@@ -349,7 +353,8 @@ class FeedPoller(HostLimits):
             await self.remember(self.redis, host)  # Only writes if the pause changed
         return refused
 
-    async def _get(self, client: httpx.AsyncClient, url: str, state: _FeedState, host: str) -> httpx.Response:
+    async def _get(self, client: httpx.AsyncClient, url: str, state: _FeedState, host: str,
+                   extensions: Optional[dict] = None) -> httpx.Response:
         gate = self.gates.get(host)
         headers = dict(gate.headers) if gate else {k: v for k, v in _FEED_HEADERS.items() if not (state.plain and k == "User-Agent")}
         if state.etag:
@@ -357,7 +362,7 @@ class FeedPoller(HostLimits):
         if state.last_modified:
             headers["If-Modified-Since"] = state.last_modified
         async with _OUTGOING_SEMAPHORE:
-            return await client.get(url, headers=headers, follow_redirects=True)
+            return await client.get(url, headers=headers, follow_redirects=True, extensions=extensions)
 
     async def fetch_all(self, client: httpx.AsyncClient, sources: List[NewsSource | TopicSource]) -> Dict[str, List[Dict]]:
         """Fetches every feed concurrently; a feed that errors contributes nothing."""

@@ -87,12 +87,14 @@ async def resolve_redirect(
     resolved_url = url  # Default fallback
 
     for attempt in range(settings.FETCH_RETRIES):
-        if not await google.gate.turn("link"):
+        route = await google.gate.turn("link")
+        if not route:
             break
         try:
             # 2. Initial GET, following redirects
             initial_resp = await client.get(
                 url, headers=google.PAGE_HEADERS, follow_redirects=True, timeout=settings.REQUEST_TIMEOUT,
+                extensions=route.extensions,
             )
             final_url = str(initial_resp.url)
             if "news.google.com" not in final_url:  # Whatever the publisher answered (a 403 to bots), that's its URL
@@ -119,10 +121,11 @@ async def resolve_redirect(
                 "f.req": json.dumps([[["Fbv4je", json.dumps(obj[:-6] + obj[-2:]), "null", "generic"]]])
             }
             batch_url = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
-            if not await google.gate.turn("link"):
+            if not await google.gate.turn("link", route):  # From where the page was opened
                 break
             response = await client.post(
                 batch_url, headers=google.batch_headers(final_url), data=payload, timeout=settings.REQUEST_TIMEOUT,
+                extensions=route.extensions,
             )
             if google.gate.answer(response):
                 break
@@ -171,13 +174,15 @@ async def decode_with_signature(client: httpx.AsyncClient, url: str) -> Optional
         return None
     article_id = match.group(1)
 
-    if not await google.gate.turn("link"):
+    route = await google.gate.turn("link")
+    if not route:
         return None
     page = await client.get(
         f"https://news.google.com/rss/articles/{article_id}",
         headers=google.PAGE_HEADERS,
         follow_redirects=True,
         timeout=settings.REQUEST_TIMEOUT,
+        extensions=route.extensions,
     )
     if google.gate.answer(page):
         return None
@@ -192,13 +197,14 @@ async def decode_with_signature(client: httpx.AsyncClient, url: str) -> Optional
         '["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
         f'"X","X",1,[1,1,1],1,1,null,0,0,null,0],"{article_id}",{timestamp},"{signature}"]'
     )
-    if not await google.gate.turn("link"):
+    if not await google.gate.turn("link", route):  # From where the page was opened
         return None
     response = await client.post(
         _BATCH_URL,
         headers=google.batch_headers(str(page.url)),
         content=f"f.req={quote(json.dumps([[['Fbv4je', inner]]]))}",
         timeout=settings.REQUEST_TIMEOUT,
+        extensions=route.extensions,
     )
     if google.gate.answer(response):
         return None

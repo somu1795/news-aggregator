@@ -12,9 +12,11 @@ from services.safe_fetch import public_client
 
 class _Handler(BaseHTTPRequestHandler):
     seen = []
+    paths = []
 
     def do_GET(self):
-        _Handler.seen.append(self.headers)  # Names as sent: Chrome's are lower case
+        _Handler.seen.append(self.headers)
+        _Handler.paths.append(self.path)  # Names as sent: Chrome's are lower case
         if self.path == "/moved":
             self.send_response(302)
             self.send_header("Location", "/page")
@@ -44,6 +46,7 @@ class _Handler(BaseHTTPRequestHandler):
 @pytest.fixture
 def server():
     _Handler.seen = []
+    _Handler.paths = []
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_port}"
@@ -90,6 +93,31 @@ async def test_a_failed_connection_is_httpxs_error():
     async with httpx.AsyncClient(transport=ChromeTransport()) as client:
         with pytest.raises(httpx.TransportError):
             await client.get("http://127.0.0.1:9/")
+
+
+class _Route:
+    """What a request's "route" extension holds (services/google.py's Route): its proxy, told when it fails."""
+    def __init__(self, proxy):
+        self.proxy = proxy
+        self.failures = 0
+
+    def failed(self):
+        self.failures += 1
+
+
+async def test_a_request_goes_through_its_routes_proxy(server):
+    """Google asked through another internet connection's proxy (GOOGLE_PROXY): here the local server plays the proxy."""
+    async with httpx.AsyncClient(transport=ChromeTransport()) as client:
+        response = await client.get("http://upstream.example/page", extensions={"route": _Route(server)})
+    assert response.status_code == 200 and _Handler.paths == ["http://upstream.example/page"]
+
+
+async def test_a_route_that_cannot_connect_is_told():
+    route = _Route("http://127.0.0.1:9")
+    async with httpx.AsyncClient(transport=ChromeTransport()) as client:
+        with pytest.raises(httpx.TransportError):
+            await client.get("http://upstream.example/page", extensions={"route": route})
+    assert route.failures == 1
 
 
 def test_only_the_named_hosts_are_asked_as_chrome():

@@ -99,6 +99,11 @@ class Settings(BaseSettings):
     # new Google links an hour, the topic tabs several hundred, so many of the tabs' stay Google's.
     GOOGLE_LINK_REST_SECONDS: float = 15.0
     GOOGLE_LINK_REST_MAX_SECONDS: float = 30.0
+    # Another way to Google: an HTTP proxy on another internet connection (e.g. http://google-egress:4750,
+    # docker-compose.yml). Each request goes through the open connection whose turn comes first, each with
+    # its own pace and pause (services/google.py): Google refused our one address after ~100 answers in a
+    # row, whatever the pace, while it answered another connection's (Dec 7, 2026). Empty: direct only.
+    GOOGLE_PROXY: str = ""
     # Google is left alone this many minutes after every hour and half hour: from Dec 5, 2026 it
     # refused the first cycle after each, after 3 or 4 requests, though 22 had passed 5 minutes
     # before. 5 skips one 5-minute cycle each time; 0 never skips

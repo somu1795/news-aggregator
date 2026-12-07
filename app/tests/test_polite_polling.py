@@ -273,7 +273,7 @@ def test_googles_strikes_are_forgotten_only_after_many_answers(monkeypatch):
     for _ in range(google.FORGIVE_AFTER - 1):
         google.gate.answer(answered)
     google.gate.answer(refused)  # The second strike, twice as long
-    assert google.gate.limits.backoff["news.google.com"].until - poller_module.time.monotonic() == pytest.approx(
+    assert google.gate.routes[0].limits.backoff["news.google.com"].until - poller_module.time.monotonic() == pytest.approx(
         2 * settings.FEED_BACKOFF_SECONDS, abs=1)
 
 
@@ -300,6 +300,100 @@ def test_a_google_refusal_says_what_was_refused_and_when(monkeypatch):
     with capture_logs() as logs:
         google.gate.answer(refused)
     assert logs[0]["answers_before"] == 1
+
+# --- Google through a second internet connection (GOOGLE_PROXY): Google refused our one address after ~100
+# answers in a row, whatever the pace (Dec 2026), and answered another connection's while it did ---
+
+PROXY = "http://google-egress:4750"
+
+
+def via(route, status, url=GOOGLE_FEED):
+    return httpx.Response(status, request=httpx.Request("GET", url, extensions={"route": route}))
+
+
+async def test_with_a_second_connection_googles_requests_take_turns_between_them():
+    gate = google.Gate([PROXY])
+    assert [route.name for route in gate.routes] == ["direct", "google-egress"]
+    assert [(await gate.turn("feed")).name for _ in range(4)] == ["direct", "google-egress", "direct", "google-egress"]
+
+
+async def test_each_connection_keeps_its_own_pace(monkeypatch):
+    monkeypatch.setattr(settings, "GOOGLE_GAP_SECONDS", 0.1)
+    monkeypatch.setattr(settings, "GOOGLE_GAP_MAX_SECONDS", 0.1)
+    gate = google.Gate([PROXY])
+    started = time.monotonic()
+    await asyncio.gather(*(gate.turn("feed") for _ in range(4)))
+    assert 0.09 <= time.monotonic() - started < 0.19  # Two turns on each, one gap apart: not three gaps on one
+
+
+async def test_a_refusal_pauses_only_the_connection_it_came_through():
+    gate = google.Gate([PROXY])
+    direct, other = gate.routes
+    assert gate.answer(via(direct, 429))
+    assert not gate.paused()
+    assert [await gate.turn("feed") for _ in range(2)] == [other, other]
+    gate.answer(via(other, 429))
+    assert gate.paused() and await gate.turn("feed") is None
+
+
+async def test_a_links_second_request_waits_for_its_first_ones_connection():
+    """An article's page asks for the publisher's link from where it was opened: one visitor, one address."""
+    gate = google.Gate([PROXY])
+    direct, other = gate.routes
+    await gate.turn("link")  # Direct's turn
+    assert await gate.turn("link", direct) is direct
+    gate.answer(via(direct, 429))
+    assert await gate.turn("link", direct) is None  # Not sent through the other connection instead
+
+
+async def test_a_connection_that_fails_is_set_aside_while_another_answers(monkeypatch):
+    gate = google.Gate([PROXY])
+    direct, other = gate.routes
+    other.failed()  # The second connection or its proxy is down
+    assert [await gate.turn("feed") for _ in range(3)] == [direct] * 3
+    advance(monkeypatch, google.SET_ASIDE_SECONDS + 1)
+    monkeypatch.setattr(google, "time", poller_module.time)
+    assert {await gate.turn("feed") for _ in range(2)} == {direct, other}
+
+
+async def test_the_only_connection_is_used_even_after_it_failed():
+    gate = google.Gate()
+    gate.routes[0].failed()
+    assert await gate.turn("feed") is gate.routes[0]
+
+
+async def test_each_connections_pause_outlasts_a_restart(mock_redis):
+    gate = google.Gate([PROXY])
+    gate.answer(via(gate.routes[1], 429))
+    await gate.remember(mock_redis)
+    restarted = google.Gate([PROXY])
+    await restarted.restore(mock_redis)
+    assert restarted.routes[1].paused() and not restarted.routes[0].paused()
+    assert await mock_redis.keys("host-pause:google:*") == []  # The direct connection's pause is kept apart
+
+
+def test_a_refusal_and_the_hourly_line_say_which_connection(monkeypatch):
+    gate = google.Gate([PROXY])
+    with capture_logs() as logs:
+        gate.answer(via(gate.routes[1], 429))
+    assert logs[0]["connection"] == "google-egress"
+    gate.counts["feed"] += 1
+    gate.routes[0].counts["requests"] += 3
+    gate.reported -= 3600
+    with capture_logs() as logs:
+        gate.report(waiting=0)
+    assert logs[0]["connections"] == {"direct": {"requests": 3, "pauses": 0}, "google-egress": {"requests": 0, "pauses": 1}}
+
+
+@respx.mock
+async def test_google_feeds_go_through_either_connection(mock_redis, monkeypatch):
+    monkeypatch.setattr(google, "gate", google.Gate([PROXY]))
+    feed = respx.get(url__startswith="https://news.google.com/rss/").mock(return_value=httpx.Response(200, content=rss("g")))
+    feeds = [SimpleNamespace(name=f"Google {i}", url=f"https://news.google.com/rss/{i}") for i in range(2)]
+    async with httpx.AsyncClient() as client:
+        await FeedPoller(mock_redis, gates=[google.gate]).fetch_all(client, feeds)
+    assert {call.request.extensions["route"].name for call in feed.calls} == {"direct", "google-egress"}
+
 
 @respx.mock
 async def test_google_feeds_and_links_take_turns_at_one_pace(mock_redis, monkeypatch):

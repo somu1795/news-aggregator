@@ -8,7 +8,8 @@ An httpx transport, mounted for Google's host only (safe_fetch.public_client `as
 client still sets the headers (services/google.py, all of them: curl adds none of its own, whose
 Chrome version differed from ours), keeps the cookies, decodes the answer and follows redirects,
 so a hop to a publisher goes through the public-only transport like any other request. The
-headers go out in Chrome's order.
+headers go out in Chrome's order. A request's "route" extension (services/google.py's Route), if any,
+names the proxy it goes through, and is told when the connection fails.
 """
 
 import httpx
@@ -42,13 +43,17 @@ class ChromeTransport(httpx.AsyncBaseTransport):
             # discard_cookies: the client's cookie jar is the only one, sent in its Cookie header
             self._session = AsyncSession(impersonate="chrome", default_headers=False, discard_cookies=True)
         timeout = request.extensions.get("timeout", {}).get("read")
+        route = request.extensions.get("route")
         try:
             answer = await self._session.request(
                 request.method, str(request.url), headers=_in_chromes_order(request.headers),
                 data=await request.aread() or None, allow_redirects=False, timeout=timeout,
                 accept_encoding=None,  # The client's accept-encoding, in its place; the client decodes the answer
+                proxy=route.proxy if route else None,
             )
         except RequestsError as e:
+            if route:
+                route.failed()
             raise httpx.TransportError(str(e), request=request) from e
         return httpx.Response(
             answer.status_code, request=request, content=answer.content,

@@ -71,8 +71,9 @@ async def resolve_waiting(client: httpx.AsyncClient, redis_client: aioredis.Redi
             links.pop(link, None)
         if await resolve_link(client, redis_client, link) != link:
             done += 1
-        if any(_waiting.values()):  # Feeds take their turns meanwhile
-            await asyncio.sleep(random.uniform(settings.GOOGLE_LINK_REST_SECONDS, settings.GOOGLE_LINK_REST_MAX_SECONDS))
+        if any(_waiting.values()):  # Feeds take their turns meanwhile; each open connection rests as long between its links
+            rest = random.uniform(settings.GOOGLE_LINK_REST_SECONDS, settings.GOOGLE_LINK_REST_MAX_SECONDS)
+            await asyncio.sleep(rest / google.gate.open_routes())
     google.gate.counts["resolved"] += done
     return done
 
