@@ -9,6 +9,7 @@ from compression import zstd
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import brotli
 import pytest
 import redis.asyncio as aioredis
 from starlette.requests import Request
@@ -291,8 +292,17 @@ async def test_snapshots_are_served_already_compressed(client, mock_redis):
 
     response, body = raw_response(client, "/api/headlines", "zstd")
     assert response.headers["content-encoding"] == "zstd" and zstd.decompress(body) == plain.content
+    response, body = raw_response(client, "/api/headlines", "br")
+    assert response.headers["content-encoding"] == "br" and brotli.decompress(body) == plain.content
     response, body = raw_response(client, "/api/headlines", "gzip, deflate, br, zstd")  # A browser: our preference
-    assert response.headers["content-encoding"] == "zstd"
+    assert response.headers["content-encoding"] == "br"
+
+
+async def test_cloudflare_gets_brotli_from_us(client, mock_redis):
+    """It asks for gzip or br, never zstd, and serves what it got to every visitor: br is a fifth smaller than gzip (Dec 2026)."""
+    await publish_snapshot(mock_redis)
+    response, _ = raw_response(client, "/api/headlines", "gzip, br")
+    assert response.headers["content-encoding"] == "br"
 
 
 async def test_the_search_index_is_served_already_compressed(client, mock_redis):
@@ -305,7 +315,7 @@ async def test_the_search_index_is_served_already_compressed(client, mock_redis)
 async def test_a_client_gets_only_an_encoding_it_accepts(client, mock_redis):
     await publish_snapshot(mock_redis)
     raw_response(client, "/api/headlines", "gzip")  # The compressed copies are ready
-    for accept_encoding in [None, "", "identity", "br", "gzip;q=0", "gzip;q=0, zstd;q=0.0", "*;q=0"]:
+    for accept_encoding in [None, "", "identity", "deflate", "gzip;q=0", "gzip;q=0, zstd;q=0.0", "*;q=0"]:
         response, body = raw_response(client, "/api/headlines", accept_encoding, wait_for_encoding=False)
         assert "content-encoding" not in response.headers, accept_encoding
         assert json.loads(body)["data"][0]["title"] == "Cached News"

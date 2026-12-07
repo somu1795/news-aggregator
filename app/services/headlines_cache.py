@@ -21,6 +21,7 @@ from compression import zstd
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Set
 
+import brotli
 import redis.asyncio as aioredis
 import structlog
 
@@ -30,10 +31,13 @@ from keys import snapshot_key
 logger = structlog.get_logger(__name__)
 
 
-# What a snapshot is also kept as, in our order of preference (Caddy's too). The strongest levels:
-# each is made once per snapshot, off the event loop (the search index's 1.3 MB: zstd 0.5 s and
-# 342 KB, gzip 0.07 s and 427 KB; Caddy's per-request levels gave 431 KB and 443 KB).
+# What a snapshot is also kept as, in our order of preference (Caddy's, without br, too). The strongest
+# levels: each is made once per snapshot, off the event loop (the search index's 1.3 MB: zstd 0.5 s and
+# 342 KB, gzip 0.07 s and 427 KB; Caddy's per-request levels gave 431 KB and 443 KB). Brotli first: the
+# smallest (Dec 2026: a 72 KB tab 22 KB, the 1.2 MB index 367 KB in 0.9 s; level 11, 363 KB in 1.3 s), and
+# what Cloudflare asks for (gzip or br, never zstd), serving it to every visitor.
 _ENCODERS: Dict[str, Callable[[bytes], bytes]] = {
+    "br": lambda body: brotli.compress(body, quality=10),
     "zstd": lambda body: zstd.compress(body, level=19),
     "gzip": lambda body: gzip.compress(body, compresslevel=9, mtime=0),
 }
