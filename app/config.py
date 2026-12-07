@@ -95,7 +95,8 @@ class Settings(BaseSettings):
     GOOGLE_GAP_MAX_SECONDS: float = 5.0
     # The link resolver rests this long (drawn at random) after each link, so feeds go first: at the gate's
     # pace it asked ~16 times a minute until Google refused, 100-125 requests after each pause, all three
-    # refusals in an hour its article pages (Dec 6, 2026). ~130 links an hour, for the main views' ~100.
+    # refusals in an hour its article pages (Dec 6, 2026). ~130 links an hour: the main views bring ~100
+    # new Google links an hour, the topic tabs several hundred, so many of the tabs' stay Google's.
     GOOGLE_LINK_REST_SECONDS: float = 15.0
     GOOGLE_LINK_REST_MAX_SECONDS: float = 30.0
     # Google is left alone this many minutes after every hour and half hour: from Dec 5, 2026 it

@@ -88,5 +88,5 @@ async def get_fresh_views(
 
     # The same headline object can appear in a region and in "all"; resolve each once
     unique = list({id(h): h for items in views.values() for h in items}.values())
-    await apply_resolved(redis_client, unique, resolve_rest=True)
+    await apply_resolved(redis_client, unique, "main")
     return drop_unwanted(views), results_by_source  # Google News items' real links can be video pages
