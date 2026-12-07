@@ -2,10 +2,10 @@
 Everything the refresher sends to Google News (news.google.com), its feeds and the links it
 resolves (services/links), goes through one gate (`gate`):
 - its connections (Route, from GOOGLE_ROUTES): direct, and through proxies on other internet connections
-  (other addresses). Each request takes the open connection whose turn comes first among those of the
-  lowest priority (equals share the turns); higher ones stand in while every lower one is paused or set
-  aside. Gate._candidates is that choice, the one place a balancing or priority rule changes. A link's
-  two requests take one connection;
+  (other addresses). Each request takes the open connection whose turn comes first among those it may
+  go through (each connection's kinds: feeds, links) of the lowest priority (equals share the turns);
+  higher ones stand in while every lower one is paused or set aside. Gate._candidates is that choice,
+  the one place a balancing or priority rule changes. A link's two requests take one connection;
 - one pace on each: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random
   (a person's clicks aren't a clock's ticks), feeds and links taking turns (the link resolver also
   rests between links, services/links);
@@ -76,9 +76,10 @@ class Route:
     extension, which services/chrome_transport.py follows and tells when the connection fails.
     """
 
-    def __init__(self, proxy: Optional[str] = None, priority: int = 0) -> None:
+    def __init__(self, proxy: Optional[str] = None, priority: int = 0, kinds: Iterable[str] = ("feed", "link")) -> None:
         self.proxy = proxy
         self.priority = priority
+        self.kinds = set(kinds)  # What it's asked for: "feed", "link"
         self.name = httpx.URL(proxy).host if proxy else "direct"
         # The direct connection's pause keeps the Redis key it had before there were others
         self.limits = HostLimits("google" if proxy is None else f"google-{self.name}", forgive_after=FORGIVE_AFTER)
@@ -106,42 +107,44 @@ class Gate:
     host = HOST
 
     def __init__(self, routes: Iterable[GoogleRoute] = (GoogleRoute(),)) -> None:
-        self.routes = [Route(route.proxy, route.priority) for route in routes]
+        self.routes = [Route(route.proxy, route.priority, route.kinds) for route in routes]
         names = [route.name for route in self.routes]
-        if not names or len(set(names)) < len(names):  # Their pauses are kept in Redis by name
+        if len(set(names)) < len(names):  # Their pauses are kept in Redis by name
             raise ValueError(f"Google's connections need distinct names (proxy hosts): {names}")
+        if not all(any(kind in route.kinds for route in self.routes) for kind in ("feed", "link")):
+            raise ValueError("Google's connections must include one for feeds and one for links")
         self.counts: Counter = Counter()  # Since the last report
         self.reported = time.monotonic()
         self.cycle_started: Optional[float] = None  # When the refresh cycle under way started (time.monotonic())
         # What a feed request sends (services/feeds/poller.py): Chrome opening the feed's address
         self.headers = PAGE_HEADERS
 
-    def paused(self) -> bool:
-        """Whether nothing may be sent to Google: every connection paused, or a quiet minute."""
-        return quiet() or all(route.paused() for route in self.routes)
+    def paused(self, kind: Optional[str] = None) -> bool:
+        """Whether nothing (of that kind: "feed", "link") may be sent to Google: its connections all paused, or a quiet minute."""
+        return quiet() or all(route.paused() for route in self.routes if kind is None or kind in route.kinds)
 
-    def sharing(self) -> int:
-        """How many connections share the turns now (at least 1): the link resolver's rest is shared between them."""
-        return max(1, len(self._candidates()))
+    def sharing(self, kind: str) -> int:
+        """How many connections share that kind's turns now (at least 1): the link resolver's rest is shared between them."""
+        return max(1, len(self._candidates(kind)))
 
     def start_cycle(self) -> None:
         """Notes that a refresh cycle starts, for the refusal log's `into_cycle`."""
         self.cycle_started = time.monotonic()
 
-    def _candidates(self) -> list:
+    def _candidates(self, kind: str) -> list:
         """
-        The connections that share the turns now: the open ones (not paused; set aside only if all are)
-        of the lowest priority among them.
+        The connections that share that kind's turns now: of those it may go through, the open ones (not
+        paused; set aside only if all are) of the lowest priority among them.
         """
-        open_routes = [route for route in self.routes if not route.paused()]
+        open_routes = [route for route in self.routes if kind in route.kinds and not route.paused()]
         usable = [route for route in open_routes if not route.set_aside()] or open_routes
         first = min((route.priority for route in usable), default=None)
         return [route for route in usable if route.priority == first]
 
-    def _next_route(self) -> Optional[Route]:
-        """Of the connections sharing the turns, the one whose turn comes first (on a tie, the one that waited longest)."""
+    def _next_route(self, kind: str) -> Optional[Route]:
+        """Of the connections sharing that kind's turns, the one whose turn comes first (on a tie, the one that waited longest)."""
         now = time.monotonic()
-        return min(self._candidates(), default=None,
+        return min(self._candidates(kind), default=None,
                    key=lambda route: (max(now, route.limits.next_turn.get(HOST, now)), route.booked))
 
     async def turn(self, kind: str, route: Optional[Route] = None) -> Optional[Route]:
@@ -150,7 +153,7 @@ class Gate:
         else on whichever connection's comes first. Returns the connection to send it through (its
         `extensions`), or None, and nothing to send, if Google is paused there.
         """
-        route = route or self._next_route()
+        route = route or self._next_route(kind)
         if route is None or route.paused() or quiet():
             return None
         route.booked = time.monotonic()

@@ -401,6 +401,29 @@ async def test_a_preferred_connection_takes_every_turn_and_the_others_stand_in_w
     assert [await gate.turn("feed") for _ in range(2)] == [direct, direct]  # Both preferred out: the stand-in
 
 
+async def test_a_connection_for_feeds_only_is_never_asked_for_a_link():
+    """Google gave a VPS's address its feeds, but not the publishers' links (Dec 7, 2026)."""
+    gate = google.Gate([GoogleRoute(), GoogleRoute(proxy=PROXY, kinds=["feed"])])
+    direct, feeds = gate.routes
+    assert [await gate.turn("link") for _ in range(3)] == [direct] * 3
+    assert {await gate.turn("feed") for _ in range(2)} == {direct, feeds}
+    assert gate.sharing("link") == 1 and gate.sharing("feed") == 2
+
+
+async def test_feeds_go_through_their_own_connections_first_and_the_home_ones_stand_in():
+    gate = google.Gate([GoogleRoute(priority=1), GoogleRoute(proxy=PROXY, kinds=["feed"])])
+    direct, feeds = gate.routes
+    assert [await gate.turn("feed") for _ in range(2)] == [feeds, feeds]
+    assert await gate.turn("link") is direct  # The lowest priority among the link connections
+    gate.answer(via(feeds, 429))
+    assert await gate.turn("feed") is direct
+
+
+def test_a_kind_of_request_with_no_connection_is_refused():
+    with pytest.raises(ValueError):
+        google.Gate([GoogleRoute(proxy=PROXY, kinds=["feed"])])  # Links could never be resolved
+
+
 def test_two_connections_through_one_proxy_host_are_refused():
     """Their pauses would share one Redis key."""
     with pytest.raises(ValueError):
@@ -408,8 +431,9 @@ def test_two_connections_through_one_proxy_host_are_refused():
 
 
 def test_the_connections_are_read_from_the_environment(monkeypatch):
-    monkeypatch.setenv("GOOGLE_ROUTES", '[{}, {"proxy": "http://google-egress:4750", "priority": 1}]')
-    assert Settings().GOOGLE_ROUTES == [GoogleRoute(), GoogleRoute(proxy=PROXY, priority=1)]
+    monkeypatch.setenv("GOOGLE_ROUTES", '[{}, {"proxy": "http://google-egress:4750", "priority": 1, "kinds": ["feed"]}]')
+    assert Settings().GOOGLE_ROUTES == [GoogleRoute(), GoogleRoute(proxy=PROXY, priority=1, kinds=["feed"])]
+    assert GoogleRoute().kinds == ["feed", "link"]
     monkeypatch.delenv("GOOGLE_ROUTES")
     assert Settings().GOOGLE_ROUTES == [GoogleRoute()]  # Direct only, as before
 

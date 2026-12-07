@@ -233,7 +233,7 @@ async def _resolve_link(client: httpx.AsyncClient, redis_client: aioredis.Redis,
     if not google.is_google_link(url):
         return url  # Already a publisher link (e.g. Hacker News); nothing to resolve
     resolved = await resolve_redirect(client, redis_client, url)
-    if not google.is_google_link(resolved) or google.gate.paused():  # Paused: resolved once it reopens
+    if not google.is_google_link(resolved) or google.gate.paused("link"):  # Paused: resolved once it reopens
         return resolved
 
     try:

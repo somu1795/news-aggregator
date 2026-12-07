@@ -18,6 +18,8 @@ class GoogleRoute(BaseModel):
     proxy: Optional[str] = None  # An HTTP proxy on another internet connection; none: direct
     # The lowest takes the turns (shared between equals); a higher one stands in while every lower one is paused or down
     priority: int = 0
+    # What it's asked for: Google gave a VPS's address its feeds, but not the publishers' links (Dec 7, 2026)
+    kinds: List[Literal["feed", "link"]] = ["feed", "link"]
 
 
 class Settings(BaseSettings):
@@ -108,7 +110,7 @@ class Settings(BaseSettings):
     GOOGLE_LINK_REST_SECONDS: float = 15.0
     GOOGLE_LINK_REST_MAX_SECONDS: float = 30.0
     # The connections to Google, as JSON (e.g. [{}, {"proxy": "http://egress-vlan208:4750"}]: direct, and a proxy
-    # on another internet connection, docker-compose.override.yml), each with its own pace and pause
+    # on another internet connection, docker-compose.override.yml; GoogleRoute), each with its own pace and pause
     # (services/google.py): Google refused our one address after ~100 answers in a row, whatever the pace,
     # while it answered another connection's (Dec 7, 2026). Default: direct only.
     GOOGLE_ROUTES: List[GoogleRoute] = [GoogleRoute()]

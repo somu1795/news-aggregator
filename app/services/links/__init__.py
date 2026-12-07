@@ -62,7 +62,7 @@ async def resolve_waiting(client: httpx.AsyncClient, redis_client: aioredis.Redi
     closes. Returns how many it resolved. One it couldn't resolve waits for the next refresh to list it again.
     """
     done = 0
-    while not google.gate.paused():
+    while not google.gate.paused("link"):
         candidates = {link: published for links in _waiting.values() for link, published in links.items()}
         if not candidates:
             break
@@ -73,7 +73,7 @@ async def resolve_waiting(client: httpx.AsyncClient, redis_client: aioredis.Redi
             done += 1
         if any(_waiting.values()):  # Feeds take their turns meanwhile; each connection sharing the turns rests as long between its links
             rest = random.uniform(settings.GOOGLE_LINK_REST_SECONDS, settings.GOOGLE_LINK_REST_MAX_SECONDS)
-            await asyncio.sleep(rest / google.gate.sharing())
+            await asyncio.sleep(rest / google.gate.sharing("link"))
     google.gate.counts["resolved"] += done
     return done
 

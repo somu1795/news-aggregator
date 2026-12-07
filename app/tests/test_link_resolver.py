@@ -385,9 +385,9 @@ async def test_the_resolvers_rest_is_shared_by_the_open_connections(mock_redis, 
 async def test_a_stand_in_connection_does_not_shorten_the_resolvers_rest(mock_redis, monkeypatch):
     """Only the connections sharing the turns share the rest: a stand-in one isn't asked meanwhile."""
     monkeypatch.setattr(google, "gate", google.Gate([GoogleRoute(), GoogleRoute(proxy="http://google-egress:4750", priority=1)]))
-    assert google.gate.sharing() == 1
+    assert google.gate.sharing("link") == 1
     google.gate.routes[0].failed()
-    assert google.gate.sharing() == 1  # Now the stand-in alone
+    assert google.gate.sharing("link") == 1  # Now the stand-in alone
 
 
 @respx.mock

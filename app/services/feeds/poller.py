@@ -320,7 +320,7 @@ class FeedPoller(HostLimits):
 
     def _paused(self, host: str) -> bool:
         gate = self.gates.get(host)
-        return gate.paused() if gate else self.paused(host)
+        return gate.paused("feed") if gate else self.paused(host)
 
     async def _turn(self, host: str):
         """
