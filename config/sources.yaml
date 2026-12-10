@@ -125,6 +125,42 @@ regions:
     - name: Mongabay India
       url: https://india.mongabay.com/feed/
       label: nature
+    - name: ESPNcricinfo
+      url: https://www.espncricinfo.com/rss/content/story/feeds/0.xml
+      label: sport
+    - name: NDTV Sports
+      url: https://feeds.feedburner.com/ndtvsports-latest
+      label: sport
+    - name: The Hindu Sport
+      url: https://www.thehindu.com/sport/feeder/default.rss
+      label: sport
+    - name: CNA Sport
+      url: https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=10296
+      label: sport
+    - name: Gadgets 360
+      url: https://feeds.feedburner.com/gadgets360-latest
+      label: tech
+    - name: Inc42
+      url: https://inc42.com/feed/
+      label: tech
+    - name: The Hindu Technology
+      url: https://www.thehindu.com/sci-tech/technology/feeder/default.rss
+      label: tech
+    - name: The Hindu Entertainment
+      url: https://www.thehindu.com/entertainment/feeder/default.rss
+      label: culture
+    - name: Bing News India Cricket
+      url: https://www.bing.com/news/search?q=cricket&format=rss&mkt=en-IN&qft=sortbydate%3d%221%22
+      label: sport
+      max_items: 10
+    - name: Bing News India Tech
+      url: https://www.bing.com/news/search?q=india+tech&format=rss&mkt=en-IN&qft=sortbydate%3d%221%22
+      label: tech
+      max_items: 10
+    - name: Bing News Bollywood
+      url: https://www.bing.com/news/search?q=bollywood&format=rss&mkt=en-IN&qft=sortbydate%3d%221%22
+      label: culture
+      max_items: 10
   europe:
     sources:
     - name: Google News UK
@@ -205,6 +241,38 @@ regions:
     - name: Google News UK Entertainment
       url: https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=en-GB&gl=GB&ceid=GB:en
       label: culture
+    - name: BBC Sport
+      url: https://feeds.bbci.co.uk/sport/rss.xml
+      label: sport
+    - name: Guardian Sport
+      url: https://www.theguardian.com/uk/sport/rss
+      label: sport
+    - name: Sky Sports
+      url: https://www.skysports.com/rss/12040
+      label: sport
+    - name: BBC Technology
+      url: https://feeds.bbci.co.uk/news/technology/rss.xml
+      label: tech
+    - name: Guardian Technology
+      url: https://www.theguardian.com/uk/technology/rss
+      label: tech
+    - name: The Register
+      url: https://www.theregister.com/headlines.atom
+      label: tech
+    - name: BBC Entertainment & Arts
+      url: https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml
+      label: culture
+    - name: Guardian Culture
+      url: https://www.theguardian.com/uk/culture/rss
+      label: culture
+    - name: Bing News UK Tech
+      url: https://www.bing.com/news/search?q=uk+tech&format=rss&mkt=en-GB&qft=sortbydate%3d%221%22
+      label: tech
+      max_items: 10
+    - name: Bing News UK Arts
+      url: https://www.bing.com/news/search?q=uk+film+music+theatre&format=rss&mkt=en-GB&qft=sortbydate%3d%221%22
+      label: culture
+      max_items: 10
   americas:
     sources:
     - name: Google News US
@@ -287,6 +355,51 @@ regions:
     - name: Inside Climate News
       url: https://insideclimatenews.org/feed/
       label: nature
+    - name: ESPN
+      url: https://www.espn.com/espn/rss/news
+      label: sport
+    - name: CBS Sports
+      url: https://www.cbssports.com/rss/headlines/
+      label: sport
+    - name: CBC Sports
+      url: https://www.cbc.ca/webfeed/rss/rss-sports
+      label: sport
+    - name: The Verge
+      url: https://www.theverge.com/rss/index.xml
+      label: tech
+    - name: Ars Technica
+      url: https://feeds.arstechnica.com/arstechnica/index
+      label: tech
+    - name: TechCrunch
+      url: https://techcrunch.com/feed/
+      label: tech
+    - name: Wired
+      url: https://www.wired.com/feed/rss
+      label: tech
+    - name: Variety
+      url: https://variety.com/feed/
+      label: culture
+    - name: The Hollywood Reporter
+      url: https://www.hollywoodreporter.com/feed/
+      label: culture
+    - name: Deadline
+      url: https://deadline.com/feed/
+      label: culture
+    - name: CBC Arts
+      url: https://www.cbc.ca/webfeed/rss/rss-arts
+      label: culture
+    - name: Bing News US Sports
+      url: https://www.bing.com/news/search?q=NFL+NBA&format=rss&mkt=en-US&qft=sortbydate%3d%221%22
+      label: sport
+      max_items: 10
+    - name: Bing News Silicon Valley
+      url: https://www.bing.com/news/search?q=silicon+valley&format=rss&mkt=en-US&qft=sortbydate%3d%221%22
+      label: tech
+      max_items: 10
+    - name: Bing News Hollywood
+      url: https://www.bing.com/news/search?q=hollywood&format=rss&mkt=en-US&qft=sortbydate%3d%221%22
+      label: culture
+      max_items: 10
   africa:
     sources:
     - name: Google News South Africa
@@ -367,6 +480,29 @@ regions:
     - name: Google News Kenya Entertainment
       url: https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=en-KE&gl=KE&ceid=KE:en
       label: culture
+    - name: Punch Sports
+      url: https://punchng.com/topics/sports/feed/
+      label: sport
+    - name: TechCabal
+      url: https://techcabal.com/feed/
+      label: tech
+    - name: TechCentral
+      url: https://techcentral.co.za/feed/
+      label: tech
+    - name: BellaNaija
+      url: https://www.bellanaija.com/feed/
+      label: culture
+    - name: Punch Entertainment
+      url: https://punchng.com/topics/entertainment/feed/
+      label: culture
+    - name: Bing News African Tech
+      url: https://www.bing.com/news/search?q=african+tech+startups&format=rss&mkt=en-ZA&qft=sortbydate%3d%221%22
+      label: tech
+      max_items: 10
+    - name: Bing News Nollywood & Afrobeats
+      url: https://www.bing.com/news/search?q=nollywood+afrobeats&format=rss&mkt=en-ZA&qft=sortbydate%3d%221%22
+      label: culture
+      max_items: 10
   oceania:
     sources:
     - name: Google News Australia
@@ -437,6 +573,22 @@ regions:
     - name: Google News New Zealand Entertainment
       url: https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=en-NZ&gl=NZ&ceid=NZ:en
       label: culture
+    - name: ABC Sport
+      url: https://www.abc.net.au/news/feed/2942460/rss.xml
+      label: sport
+    - name: Stuff Sport
+      url: https://www.stuff.co.nz/rss/sport
+      label: sport
+    - name: RNZ Sport
+      url: https://www.rnz.co.nz/rss/sport.xml
+      label: sport
+    - name: iTnews
+      url: https://www.itnews.com.au/RSS/rss.ashx
+      label: tech
+    - name: Bing News Australian Arts
+      url: https://www.bing.com/news/search?q=australian+film+music&format=rss&mkt=en-AU&qft=sortbydate%3d%221%22
+      label: culture
+      max_items: 10
 extras:
 - name: Google News Science
   url: https://news.google.com/rss/topics/CAAqKggKIiRDQkFTRlFvSUwyMHZNRFp0Y1RjU0JXVnVMVWRDR2dKSlRpZ0FQAQ?hl=en-US&gl=US&ceid=US%3Aen

@@ -7,7 +7,7 @@ import calendar
 import re
 import time
 from typing import Dict, List
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import feedparser
 import lxml.etree
@@ -42,12 +42,26 @@ def discussion_link(link: str, comments: str | None) -> str | None:
 IMAGE = re.compile(r"\.(jpe?g|png|gif|webp|avif)$", re.IGNORECASE)
 
 
+def article_link(link: str) -> str | None:
+    """
+    The article's address: Bing News wraps each in a click counter (apiclick.aspx?...&url=<address>),
+    whose address is the publisher's own. None for a click counter without one.
+    """
+    parts = urlparse(link)
+    if not (parts.hostname or "").endswith("bing.com") or not parts.path.endswith("/apiclick.aspx"):
+        return link
+    url = (parse_qs(parts.query).get("url") or [""])[0]
+    return url if url.startswith(("http://", "https://")) else None
+
+
 def publisher(entry, source_name: str) -> str:
     """
-    The item's own <source> (Google News: the article's publisher), else the feed's name from the
-    config. A <source> that is a photo credit (France 24 puts "© Fred Tanneau, AFP" there, pointing
+    The item's own <source> (Google News: the article's publisher) or <News:Source> (Bing News), else
+    the feed's name from the config. A <source> that is a photo credit (France 24 puts "© Fred Tanneau, AFP" there, pointing
     at the photo) is not a publisher.
     """
+    if (entry.get("news_source") or "").strip():
+        return entry.news_source.strip()
     source = getattr(entry, "source", {})
     title = (source.get("title") or "").strip()
     if not title or title.startswith("\u00a9") or IMAGE.search(urlparse(source.get("href") or "").path):
@@ -63,13 +77,14 @@ def parse(content: bytes, source_name: str) -> List[Dict]:
         raise ValueError(f"Feed parse error for {source_name}: {feed.bozo_exception}")
     headlines = []
     for entry in feed.entries:
-        if not entry.get("title") or not entry.get("link"):
+        link = article_link(entry.get("link") or "")
+        if not entry.get("title") or not link:
             continue  # One broken item mustn't cost the whole feed
-        if unwanted(entry.title, entry.link):
+        if unwanted(entry.title, link):
             continue  # Not news to read: a video page, a horoscope, puzzle answers... (unwanted.py)
         headlines.append({
             "title": entry.title,
-            "link": entry.link,
+            "link": link,
             "source": publisher(entry, source_name),
             "published": (
                 calendar.timegm(entry.published_parsed)
@@ -77,7 +92,7 @@ def parse(content: bytes, source_name: str) -> List[Dict]:
                 else time.time()
             ),
             "last_updated": time.time(),
-            "comments": discussion_link(entry.link, entry.get("comments")),
+            "comments": discussion_link(link, entry.get("comments")),
             "feed_text": feed_text(entry),  # Not published (the API's model has no such field)
         })
     return headlines

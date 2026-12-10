@@ -43,3 +43,19 @@ def test_feed_text_prefers_the_full_content_as_plain_text():
     entries = feedparser.parse(xml).entries
     assert feed_text(entries[0]) == "First paragraph.Second & last."
     assert feed_text(entries[1]) == ""
+
+
+def test_a_bing_news_item_links_to_its_publisher_and_names_it():
+    # Bing News search feeds wrap each link in a click counter that carries the article's address
+    feed = b"""<?xml version="1.0" encoding="utf-8" ?><rss version="2.0"
+        xmlns:News="https://www.bing.com/news/search?q=cricket&amp;format=rss"><channel><title>cricket - BingNews</title>
+        <item><title>Test cricket will remain</title>
+            <link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;aid=&amp;tid=6b1a&amp;url=https%3a%2f%2fsports.ndtv.com%2fcricket%2fkapil-dev-12345%3fsrc%3drss&amp;c=6219&amp;mkt=en-in</link>
+            <News:Source>NDTV Sports</News:Source></item>
+        <item><title>A click counter without an address</title>
+            <link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;tid=1</link></item>
+        </channel></rss>"""
+    headlines = parse(feed, "Bing News India Sport")
+    assert [(h["link"], h["source"]) for h in headlines] == [
+        ("https://sports.ndtv.com/cricket/kapil-dev-12345?src=rss", "NDTV Sports"),
+    ]
