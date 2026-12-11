@@ -30,6 +30,9 @@ IDLE_SECONDS = 5.0  # How long the resolver rests when nothing waits, or Google'
 # By refresh phase: {link: its newest headline's time}, the Google links its last refresh couldn't
 # replace. Each refresh replaces its own, so links no longer shown stop waiting.
 _waiting: Dict[str, Dict[str, float]] = {}
+# By refresh phase: {link: its headline}, the waiting links whose publisher's site Google named ("site", from
+# the feed), for looking them up elsewhere (services/links/bing.py). Replaced with _waiting.
+_lookups: Dict[str, Dict[str, Dict]] = {}
 
 
 async def apply_resolved(redis_client: aioredis.Redis, headlines: List[Dict], phase: str) -> None:
@@ -41,14 +44,28 @@ async def apply_resolved(redis_client: aioredis.Redis, headlines: List[Dict], ph
         logger.debug("URL cache lookup failed (non-critical)", error=str(e))
         cached = [None] * len(links)
     resolved = {link: hit for link, hit in zip(links, cached) if hit}
-    waiting = {}
+    waiting, lookups = {}, {}
     for headline in headlines:
         link = headline["link"]
         if link in resolved:
             headline["link"] = resolved[link]
         elif google.is_google_link(link):
             waiting[link] = max(waiting.get(link, 0), headline.get("published") or 0)
+            if headline.get("site"):
+                lookups[link] = headline
     _waiting[phase] = waiting
+    _lookups[phase] = lookups
+
+
+def looked_for(link: str) -> bool:
+    """Whether the link still waits, with its publisher's site known (lookups)."""
+    return any(link in phase for phase in _lookups.values())
+
+
+def lookups() -> List[Dict]:
+    """The waiting links' headlines whose publisher's site is known, the newest first; each link once."""
+    found = {link: headline for phase in _lookups.values() for link, headline in phase.items()}
+    return sorted(found.values(), key=lambda h: h.get("published") or 0, reverse=True)
 
 
 def waiting() -> int:

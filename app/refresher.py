@@ -38,6 +38,7 @@ from services import archive_index
 from services.archive import apply_story_moves, archive, last_story_move, set_stories, without_story
 from services.feeds.poller import FeedPoller
 from services import google, links
+from services.links import bing
 from services.heatmap_stream import publish_new
 from services.views.main_views import get_fresh_views
 from services.views.top_turnover import turn_over
@@ -277,6 +278,8 @@ async def run() -> None:
         await google.gate.restore(redis_client)  # Its pauses, and the same visitors to Google as before
         # Google links, resolved in the background (kept referenced, or the task could be collected)
         resolver = asyncio.create_task(links.run(http_client, redis_client))
+        # And looked up on Bing News meanwhile, without asking Google (services/links/bing.py)
+        bing_lookups = asyncio.create_task(bing.run(http_client, redis_client))
         first = await until_first_cycle(redis_client)
         if first:
             logger.info("Waiting for the cycle the last run had due", seconds=round(first))

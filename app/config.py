@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     # new Google links an hour, the topic tabs several hundred, so many of the tabs' stay Google's.
     GOOGLE_LINK_REST_SECONDS: float = 15.0
     GOOGLE_LINK_REST_MAX_SECONDS: float = 30.0
+    # Waiting Google links looked up on Bing News instead (services/links/bing.py): one lookup this often
+    # (~360 an hour, the ~1,100 waiting on Dec 11, 2026 in ~3 hours)...
+    BING_LOOKUP_GAP_SECONDS: float = 10.0
+    BING_RETRY_SECONDS: int = 3 * 3600  # ...a headline not found asked again after this (Bing runs hours behind)...
+    BING_PAUSE_SECONDS: int = 1800  # ...and none for this long after Bing refuses one
     # The connections to Google, as JSON (e.g. [{}, {"proxy": "http://egress-vlan208:4750"}]: direct, and a proxy
     # on another internet connection, docker-compose.override.yml; GoogleRoute), each with its own pace and pause
     # (services/google.py): Google refused our one address after ~100 answers in a row, whatever the pace,

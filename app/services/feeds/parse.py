@@ -6,7 +6,7 @@ discussion page and the article text the feed itself carries.
 import calendar
 import re
 import time
-from typing import Dict, List
+from typing import Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
 
 import feedparser
@@ -69,6 +69,18 @@ def publisher(entry, source_name: str) -> str:
     return title
 
 
+def publisher_site(entry) -> Optional[str]:
+    """
+    The publisher's website ("thehindu.com") as the item's <source url> names it (Google News), when that
+    <source> is the publisher (publisher()); None otherwise. A link found for the item elsewhere must be on it.
+    """
+    source = getattr(entry, "source", {})
+    host = urlparse(source.get("href") or "").hostname
+    if not host or not (source.get("title") or "").strip() or publisher(entry, "") == "":
+        return None
+    return host.removeprefix("www.")
+
+
 def parse(content: bytes, source_name: str) -> List[Dict]:
     feed = feedparser.parse(content)
     # Only treat bozo (malformed XML) as fatal if no entries were parsed.
@@ -94,5 +106,6 @@ def parse(content: bytes, source_name: str) -> List[Dict]:
             "last_updated": time.time(),
             "comments": discussion_link(link, entry.get("comments")),
             "feed_text": feed_text(entry),  # Not published (the API's model has no such field)
+            "site": publisher_site(entry),  # Nor this
         })
     return headlines

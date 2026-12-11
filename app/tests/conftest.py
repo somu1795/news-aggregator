@@ -37,6 +37,7 @@ def no_request_jitter(monkeypatch):
     monkeypatch.setattr(settings, "GOOGLE_QUIET_MINUTES", 0)  # Tests don't depend on the time of day
     monkeypatch.setattr(google, "gate", google.Gate())  # Google's pauses and cookies don't carry from test to test
     monkeypatch.setattr(links, "_waiting", {})  # Nor the links waiting for the resolver
+    monkeypatch.setattr(links, "_lookups", {})
 
 
 @pytest.fixture(autouse=True)
