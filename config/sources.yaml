@@ -312,7 +312,7 @@ regions:
       weight: 0.06
     - name: Jamaica Observer
       url: https://www.jamaicaobserver.com/feed/
-      weight: 0.05
+      weight: 0.07
     - name: Agência Brasil
       url: https://agenciabrasil.ebc.com.br/en/rss/ultimasnoticias/feed.xml
       weight: 0.03
@@ -326,10 +326,7 @@ regions:
       weight: 0.05
     - name: Barbados Today
       url: https://barbadostoday.bb/feed/
-      weight: 0.03
-    - name: Bahamas Tribune
-      url: https://www.tribune242.com/rss/headlines/
-      weight: 0.04
+      weight: 0.05
     topic_sources:
     - name: Google News US Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-US&gl=US&ceid=US:en
