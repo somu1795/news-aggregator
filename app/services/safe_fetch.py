@@ -28,6 +28,10 @@ class UnsafeURL(Exception):
     pass
 
 
+class HostNotFound(UnsafeURL):
+    """The host's name didn't resolve: often only for a moment, unlike an address that isn't public."""
+
+
 async def _resolve(host: str, port: int) -> List[str]:
     infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
     return [sockaddr[0] for *_, sockaddr in infos]
@@ -38,7 +42,7 @@ async def public_addresses(host: str, port: int) -> List[str]:
     try:
         addresses = await _resolve(host, port)
     except OSError:
-        raise UnsafeURL("host not found")
+        raise HostNotFound("host not found")
     for address in addresses:
         ip = ipaddress.ip_address(address.split("%")[0])
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
@@ -46,7 +50,7 @@ async def public_addresses(host: str, port: int) -> List[str]:
         if not ip.is_global:  # Private, loopback, link-local, Tailscale/CGNAT (100.64/10), reserved...
             raise UnsafeURL("not a public address")
     if not addresses:
-        raise UnsafeURL("host not found")
+        raise HostNotFound("host not found")
     return sorted(addresses, key=lambda address: ":" in address)
 
 

@@ -16,7 +16,7 @@ import trafilatura
 
 from config import settings
 from keys import browser_host_key, feed_text_key, full_page_host_key
-from services.safe_fetch import UnsafeURL, check_public, stream_public
+from services.safe_fetch import HostNotFound, UnsafeURL, check_public, stream_public
 from site_config import get_site
 
 logger = structlog.get_logger(__name__)
@@ -132,6 +132,8 @@ async def fetch_page_text(client: httpx.AsyncClient, url: str, favor_precision: 
                     raise ArticleUnusable("too large")
     except httpx.HTTPError as e:
         raise ArticleUnusable(type(e).__name__)
+    except HostNotFound as e:  # Retried like any failure
+        raise ArticleUnusable(str(e))
     except UnsafeURL as e:
         raise ArticleUnusable(str(e), final=True)
     return await extract_text(body, favor_precision)
@@ -141,6 +143,8 @@ async def fetch_browser_text(client: httpx.AsyncClient, browser_url: str, link: 
     """The article's text as a real browser (FlareSolverr's API) at browser_url sees it, through proxy (public-only)."""
     try:
         await check_public(httpx.URL(link))
+    except HostNotFound as e:
+        raise ArticleUnusable(str(e))
     except UnsafeURL as e:
         raise ArticleUnusable(str(e), final=True)
     request = {"cmd": "request.get", "url": link, "maxTimeout": int(settings.SUMMARY_BROWSER_TIMEOUT * 1000)}

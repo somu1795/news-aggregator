@@ -6,6 +6,7 @@ the refresher adding stored summaries to published items.
 import asyncio
 import ipaddress
 import json
+import socket
 
 import httpx
 import pytest
@@ -417,6 +418,28 @@ async def test_the_browser_never_gets_private_addresses(mock_redis, with_browser
 
     assert browser.call_count == 0
     assert json.loads(await mock_redis.get(summary_key(link))) == {"failed": "not a public address"}
+
+
+@respx.mock
+async def test_a_site_whose_name_isnt_found_is_tried_again_sooner(mock_redis, monkeypatch, with_browser):
+    # A failed DNS lookup is usually a moment's: the article is retried like any failure, not set aside for a day
+    async def resolve(host, port):
+        if host == "gone.example":
+            raise socket.gaierror("Temporary failure in name resolution")
+        return ["93.184.216.34"]
+    monkeypatch.setattr(safe_fetch, "_resolve", resolve)
+    link = "https://gone.example/story"
+    await mock_redis.set(snapshot_key("all"), json.dumps({"data": [{**item(1), "link": link}]}))
+    browser = respx.post(f"{BROWSER}/v1").mock(return_value=browser_page())
+    respx.get(reading.ARCHIVE + link).mock(return_value=httpx.Response(404))
+    llm_up()
+
+    async with httpx.AsyncClient() as client:
+        assert await summarize_new(client, mock_redis) == 0
+
+    assert browser.call_count == 0  # It's still never given a host that can't be checked
+    assert json.loads(await mock_redis.get(summary_key(link)))["failed"].startswith("host not found")
+    assert 0 < await mock_redis.ttl(summary_key(link)) <= settings.SUMMARY_RETRY_SECONDS
 
 
 async def test_refresher_keeps_feed_texts_long_enough_to_summarize(mock_redis):
