@@ -107,8 +107,13 @@ class Settings(BaseSettings):
     # pace it asked ~16 times a minute until Google refused, 100-125 requests after each pause, all three
     # refusals in an hour its article pages (Dec 6, 2026). ~130 links an hour: the main views bring ~100
     # new Google links an hour, the topic tabs several hundred, so many of the tabs' stay Google's.
-    GOOGLE_LINK_REST_SECONDS: float = 15.0
-    GOOGLE_LINK_REST_MAX_SECONDS: float = 30.0
+    # Test from Dec 11, 2026: none. With 15-30 s, and Google's pauses doubling to 2 h, links were decoded at most
+    # ~80 an hour and often not at all, with Google refusing as often as before.
+    GOOGLE_LINK_REST_SECONDS: float = 0.0
+    GOOGLE_LINK_REST_MAX_SECONDS: float = 0.0
+    # The longest pause after Google refuses a connection (Retry-After included). Feed sites' pauses still double
+    # to FEED_BACKOFF_MAX_SECONDS. Test from Dec 11, 2026: was the same 2 h.
+    GOOGLE_PAUSE_MAX_SECONDS: int = 600
     # Waiting Google links looked up on Bing News instead (services/links/bing.py): one lookup this often
     # (~360 an hour, the ~1,100 waiting on Dec 11, 2026 in ~3 hours)...
     BING_LOOKUP_GAP_SECONDS: float = 10.0

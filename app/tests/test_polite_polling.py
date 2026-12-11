@@ -268,6 +268,7 @@ def test_googles_strikes_are_forgotten_only_after_many_answers(monkeypatch):
     """Google let a request or two through after each pause, then refused again, so the pauses kept restarting at 10 min (Dec 2026)."""
     refused = httpx.Response(429, request=httpx.Request("GET", GOOGLE_FEED))
     answered = httpx.Response(200, request=httpx.Request("GET", GOOGLE_FEED))
+    google.gate.routes[0].limits.max_pause = 2 * settings.FEED_BACKOFF_SECONDS  # Room for the second pause to be longer
     google.gate.answer(refused)
     advance(monkeypatch, settings.FEED_BACKOFF_SECONDS + 1)
     for _ in range(google.FORGIVE_AFTER - 1):

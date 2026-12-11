@@ -10,7 +10,7 @@ resolves (services/links), goes through one gate (`gate`):
   (a person's clicks aren't a clock's ticks), feeds and links taking turns (the link resolver also
   rests between links, services/links);
 - one pause on each: a 429/503 to a feed or a link pauses everything through that connection
-  (Retry-After, or 10 min doubling up to 2 h), its strikes forgotten only after FORGIVE_AFTER answers in
+  (Retry-After, or GOOGLE_PAUSE_MAX_SECONDS: 10 min), its strikes forgotten only after FORGIVE_AFTER answers in
   a row; kept in Redis for a restart. A connection that fails (its proxy down) is set aside for
   SET_ASIDE_SECONDS while another is open;
 - quiet minutes: closed for GOOGLE_QUIET_MINUTES after every hour and half hour;
@@ -85,7 +85,8 @@ class Route:
         self.kinds = set(kinds)  # What it's asked for: "feed", "link"
         self.name = httpx.URL(proxy).host if proxy else "direct"
         # The direct connection's pause keeps the Redis key it had before there were others
-        self.limits = HostLimits("google" if proxy is None else f"google-{self.name}", forgive_after=FORGIVE_AFTER)
+        self.limits = HostLimits("google" if proxy is None else f"google-{self.name}", forgive_after=FORGIVE_AFTER,
+                                 max_pause=settings.GOOGLE_PAUSE_MAX_SECONDS)
         self.extensions = {"route": self}
         self.answers = 0  # Google's answers through it since it last refused
         self.booked = float("-inf")  # When it last took a turn (time.monotonic())

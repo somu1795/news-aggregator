@@ -158,6 +158,7 @@ async def test_one_answer_after_googles_pause_does_not_forgive_it(mock_redis, mo
     respx.get(other).mock(return_value=httpx.Response(302, headers={"Location": PUBLISHER_URL}))
     respx.get(PUBLISHER_URL).mock(return_value=httpx.Response(200))
     respx.get(third).mock(return_value=httpx.Response(429))
+    google.gate.routes[0].limits.max_pause = 2 * app_settings.FEED_BACKOFF_SECONDS  # Room for the second pause to be longer
     async with httpx.AsyncClient() as client:
         await resolve_link(client, mock_redis, GOOGLE_URL)  # Paused 10 min
         now = poller_module.time.monotonic() + app_settings.FEED_BACKOFF_SECONDS + 1
@@ -168,6 +169,23 @@ async def test_one_answer_after_googles_pause_does_not_forgive_it(mock_redis, mo
     assert google.gate.routes[0].limits.backoff["news.google.com"].until - now == pytest.approx(
         2 * app_settings.FEED_BACKOFF_SECONDS, abs=1)
 
+
+
+@respx.mock
+async def test_googles_pauses_stop_growing_at_their_cap(mock_redis, monkeypatch):
+    """Pauses doubling to 2 h left links undecoded for hours, with Google refusing as often (Dec 11, 2026)."""
+    from types import SimpleNamespace
+    from services.feeds import poller as poller_module
+    respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(return_value=httpx.Response(429))
+    limits = google.gate.routes[0].limits
+    pauses, now = [], poller_module.time.monotonic()
+    async with httpx.AsyncClient() as client:
+        for n in range(3):
+            monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=lambda: now, time=__import__("time").time))
+            await resolve_link(client, mock_redis, f"https://news.google.com/rss/articles/CBMi{n}")
+            pauses.append(round(limits.backoff["news.google.com"].until - now))
+            now = limits.backoff["news.google.com"].until + 1
+    assert pauses == [settings.GOOGLE_PAUSE_MAX_SECONDS] * 3 and settings.GOOGLE_PAUSE_MAX_SECONDS == settings.FEED_BACKOFF_SECONDS
 
 @respx.mock
 async def test_a_publisher_refusing_the_redirect_still_gives_its_url(mock_redis):
@@ -270,19 +288,6 @@ def test_a_cycles_usual_requests_to_google_fit_the_cycle_even_at_the_longest_gap
     assert 1.0 <= gap < longest  # Faster bursts got Google's 429s, which then repeated every time a pause ended (Dec 2026)
     # ~24 feed requests and ~8 new links (2 requests each) a cycle: the gate keeps up with them
     assert (24 + 2 * 8) * longest <= defaults["REFRESH_INTERVAL_SECONDS"].default
-
-
-def test_the_resolvers_rest_still_keeps_up_with_the_main_views_new_links():
-    from config import Settings
-    defaults = Settings.model_fields
-    rest, longest = defaults["GOOGLE_LINK_REST_SECONDS"].default, defaults["GOOGLE_LINK_REST_MAX_SECONDS"].default
-    assert rest < longest
-    open_share = 1 - 2 * defaults["GOOGLE_QUIET_MINUTES"].default / 60
-    # ~100 new Google links an hour in the main views (Dec 6, 2026), with room for a backlog after a pause
-    assert 3600 / ((rest + longest) / 2) * open_share >= 120
-    # Google refused after 100-125 requests at ~16 a minute, most of them the resolver's (Dec 6, 2026): it
-    # now sends at most half that (2 requests a link)
-    assert 2 * 60 / rest <= 8
 
 
 @respx.mock

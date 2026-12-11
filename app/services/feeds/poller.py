@@ -101,7 +101,7 @@ def _schedule(state: _FeedState, changed: bool) -> None:
 class HostLimits:
     """
     Being polite to hosts: requests to one start at least a gap apart (take_turn), and one that
-    answers 429/503 is paused (back_off: its Retry-After, or 10 min doubling up to 2 h), its
+    answers 429/503 is paused (back_off: its Retry-After, or 10 min doubling up to 2 h, or max_pause), its
     strikes forgotten once it answers `forgive_after` times in a row after the pause (answered).
 
     Pauses and strikes are also kept in Redis (remember, restore), under a scope of their own
@@ -111,9 +111,10 @@ class HostLimits:
     unavailable a restart just starts without the pauses, as before.
     """
 
-    def __init__(self, scope: str = "feeds", forgive_after: int = 1):
+    def __init__(self, scope: str = "feeds", forgive_after: int = 1, max_pause: Optional[int] = None):
         self.scope = scope
         self.forgive_after = forgive_after
+        self.max_pause = max_pause or settings.FEED_BACKOFF_MAX_SECONDS  # The longest pause
         self.backoff: Dict[str, _HostBackoff] = {}  # By host
         self.next_turn: Dict[str, float] = {}  # By host: when its next request may start (time.monotonic())
         self.saved: Dict[str, Optional[tuple]] = {}  # By host: its pause as last written to Redis
@@ -141,8 +142,8 @@ class HostLimits:
         state.answers = 0
         seconds = _retry_after(response)
         if seconds is None:
-            seconds = min(settings.FEED_BACKOFF_MAX_SECONDS, settings.FEED_BACKOFF_SECONDS * 2 ** (state.strikes - 1))
-        seconds = min(seconds, settings.FEED_BACKOFF_MAX_SECONDS)
+            seconds = min(self.max_pause, settings.FEED_BACKOFF_SECONDS * 2 ** (state.strikes - 1))
+        seconds = min(seconds, self.max_pause)
         state.until = time.monotonic() + seconds
         return seconds
 
