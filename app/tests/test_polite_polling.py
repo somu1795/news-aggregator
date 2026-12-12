@@ -231,22 +231,6 @@ def test_an_answer_to_a_request_sent_before_a_pause_does_not_lift_it():
     assert limits.paused("outlet.example") and limits.backoff["outlet.example"].strikes == 1
 
 
-def test_a_host_that_must_answer_several_times_keeps_its_strikes_until_it_has(monkeypatch):
-    limits = HostLimits(forgive_after=3)
-    limits.back_off("outlet.example", httpx.Response(429))
-    advance(monkeypatch, settings.FEED_BACKOFF_SECONDS + 1)
-    limits.answered("outlet.example")
-    limits.answered("outlet.example")
-    assert limits.backoff["outlet.example"].strikes == 1  # Two answers: not yet forgiven
-    limits.back_off("outlet.example", httpx.Response(429))  # The second strike, twice as long
-    assert limits.backoff["outlet.example"].until - poller_module.time.monotonic() == pytest.approx(
-        2 * settings.FEED_BACKOFF_SECONDS, abs=1)
-    advance(monkeypatch, 2 * settings.FEED_BACKOFF_SECONDS + 1)
-    for _ in range(3):
-        limits.answered("outlet.example")
-    assert "outlet.example" not in limits.backoff  # Three in a row: forgotten
-
-
 GOOGLE_FEED = "https://news.google.com/rss/x"
 
 
@@ -262,20 +246,6 @@ async def test_a_google_feed_refused_pauses_link_resolution_too(mock_redis, monk
         assert await links.resolve_waiting(client, mock_redis) == 0
     assert google.gate.paused() and not link.called
     assert "news.google.com" not in poller.backoff  # The gate's pause, not the poller's own
-
-
-def test_googles_strikes_are_forgotten_only_after_many_answers(monkeypatch):
-    """Google let a request or two through after each pause, then refused again, so the pauses kept restarting at 10 min (Dec 2026)."""
-    refused = httpx.Response(429, request=httpx.Request("GET", GOOGLE_FEED))
-    answered = httpx.Response(200, request=httpx.Request("GET", GOOGLE_FEED))
-    google.gate.routes[0].limits.max_pause = 2 * settings.FEED_BACKOFF_SECONDS  # Room for the second pause to be longer
-    google.gate.answer(refused)
-    advance(monkeypatch, settings.FEED_BACKOFF_SECONDS + 1)
-    for _ in range(google.FORGIVE_AFTER - 1):
-        google.gate.answer(answered)
-    google.gate.answer(refused)  # The second strike, twice as long
-    assert google.gate.routes[0].limits.backoff["news.google.com"].until - poller_module.time.monotonic() == pytest.approx(
-        2 * settings.FEED_BACKOFF_SECONDS, abs=1)
 
 
 

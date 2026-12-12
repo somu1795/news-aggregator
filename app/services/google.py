@@ -7,13 +7,11 @@ resolves (services/links), goes through one gate (`gate`):
   higher ones stand in while every lower one is paused or set aside. Gate._candidates is that choice,
   the one place a balancing or priority rule changes. A link's two requests take one connection;
 - one pace on each: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random
-  (a person's clicks aren't a clock's ticks), feeds and links taking turns (the link resolver also
-  rests between links, services/links);
+  (a person's clicks aren't a clock's ticks), feeds and links taking turns;
 - one pause on each: a 429/503 to a feed or a link pauses everything through that connection
-  (Retry-After, or GOOGLE_PAUSE_MAX_SECONDS: 10 min), its strikes forgotten only after FORGIVE_AFTER answers in
-  a row; kept in Redis for a restart. A connection that fails (its proxy down) is set aside for
-  SET_ASIDE_SECONDS while another is open;
-- quiet minutes: closed for GOOGLE_QUIET_MINUTES after every hour and half hour;
+  (Retry-After, at most GOOGLE_PAUSE_MAX_SECONDS: 10 min); kept in Redis for a restart. A connection
+  that fails (its proxy down) is set aside for SET_ASIDE_SECONDS while another is open;
+- quiet minutes (none by default): closed for GOOGLE_QUIET_MINUTES after every hour and half hour;
 - one identity: what Chrome sends (the headers here; its TLS and HTTP/2, services/chrome_transport.py,
   the same Chrome version), and on each connection its own Google cookies (one visitor per address),
   kept in Redis so a restarted refresher is the same visitors;
@@ -48,10 +46,6 @@ from services.feeds.poller import HostLimits
 logger = structlog.get_logger(__name__)
 
 HOST = "news.google.com"
-# Google let a request or two through after each pause, then refused again (its links, then its feeds,
-# Dec 2026): forgiven after one answer, its pauses kept restarting at 10 min. Forgiven after about a
-# refresh's worth of answers, they keep doubling.
-FORGIVE_AFTER = 50
 SET_ASIDE_SECONDS = 300  # A connection that failed (services/chrome_transport.py), while another is open
 
 
@@ -85,7 +79,7 @@ class Route:
         self.kinds = set(kinds)  # What it's asked for: "feed", "link"
         self.name = httpx.URL(proxy).host if proxy else "direct"
         # The direct connection's pause keeps the Redis key it had before there were others
-        self.limits = HostLimits("google" if proxy is None else f"google-{self.name}", forgive_after=FORGIVE_AFTER,
+        self.limits = HostLimits("google" if proxy is None else f"google-{self.name}",
                                  max_pause=settings.GOOGLE_PAUSE_MAX_SECONDS)
         self.extensions = {"route": self}
         self.answers = 0  # Google's answers through it since it last refused

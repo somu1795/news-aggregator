@@ -146,30 +146,6 @@ async def test_googles_pause_outlasts_a_restart(mock_redis, monkeypatch):
     assert await mock_redis.keys("host-pause:feeds:*") == []  # Google's pause is the gate's, not a feed host's
 
 
-@respx.mock
-async def test_one_answer_after_googles_pause_does_not_forgive_it(mock_redis, monkeypatch):
-    """Google let a link or two through after each pause, then refused again: the pauses kept restarting at 10 min (Dec 2026)."""
-    from types import SimpleNamespace
-    from services.feeds import poller as poller_module
-    from config import settings as app_settings
-    other = "https://news.google.com/rss/articles/CBMiOther?oc=5"
-    third = "https://news.google.com/rss/articles/CBMiThird?oc=5"
-    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(429))
-    respx.get(other).mock(return_value=httpx.Response(302, headers={"Location": PUBLISHER_URL}))
-    respx.get(PUBLISHER_URL).mock(return_value=httpx.Response(200))
-    respx.get(third).mock(return_value=httpx.Response(429))
-    google.gate.routes[0].limits.max_pause = 2 * app_settings.FEED_BACKOFF_SECONDS  # Room for the second pause to be longer
-    async with httpx.AsyncClient() as client:
-        await resolve_link(client, mock_redis, GOOGLE_URL)  # Paused 10 min
-        now = poller_module.time.monotonic() + app_settings.FEED_BACKOFF_SECONDS + 1
-        monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=lambda: now, time=__import__("time").time))
-        assert await resolve_link(client, mock_redis, other) == PUBLISHER_URL  # One answer after the pause
-        await resolve_link(client, mock_redis, third)  # Refused again: the second strike
-    assert google.FORGIVE_AFTER > 1
-    assert google.gate.routes[0].limits.backoff["news.google.com"].until - now == pytest.approx(
-        2 * app_settings.FEED_BACKOFF_SECONDS, abs=1)
-
-
 
 @respx.mock
 async def test_googles_pauses_stop_growing_at_their_cap(mock_redis, monkeypatch):

@@ -67,7 +67,6 @@ class _FeedState:
 class _HostBackoff:
     until: float = 0.0  # time.monotonic()
     strikes: int = 0  # Consecutive 429/503s, for the backoff when there's no Retry-After
-    answers: int = 0  # Answers since the last pause ended, towards forgetting the strikes
 
 
 
@@ -101,8 +100,8 @@ def _schedule(state: _FeedState, changed: bool) -> None:
 class HostLimits:
     """
     Being polite to hosts: requests to one start at least a gap apart (take_turn), and one that
-    answers 429/503 is paused (back_off: its Retry-After, or 10 min doubling up to 2 h, or max_pause), its
-    strikes forgotten once it answers `forgive_after` times in a row after the pause (answered).
+    answers 429/503 is paused (back_off: its Retry-After, or 10 min doubling up to 2 h or max_pause), its
+    strikes forgotten at its first answer after the pause (answered).
 
     Pauses and strikes are also kept in Redis (remember, restore), under a scope of their own
     (the feeds', Google's: services/google.py), so a restarted refresher doesn't ask a host that is still
@@ -111,9 +110,8 @@ class HostLimits:
     unavailable a restart just starts without the pauses, as before.
     """
 
-    def __init__(self, scope: str = "feeds", forgive_after: int = 1, max_pause: Optional[int] = None):
+    def __init__(self, scope: str = "feeds", max_pause: Optional[int] = None):
         self.scope = scope
-        self.forgive_after = forgive_after
         self.max_pause = max_pause or settings.FEED_BACKOFF_MAX_SECONDS  # The longest pause
         self.backoff: Dict[str, _HostBackoff] = {}  # By host
         self.next_turn: Dict[str, float] = {}  # By host: when its next request may start (time.monotonic())
@@ -139,7 +137,6 @@ class HostLimits:
         if self.paused(host):
             return state.until - time.monotonic()
         state.strikes += 1
-        state.answers = 0
         seconds = _retry_after(response)
         if seconds is None:
             seconds = min(self.max_pause, settings.FEED_BACKOFF_SECONDS * 2 ** (state.strikes - 1))
@@ -148,16 +145,9 @@ class HostLimits:
         return seconds
 
     def answered(self, host: str) -> None:
-        """
-        A host answered other than 429/503: its strikes are forgotten at the `forgive_after`th answer in
-        a row, not counting answers that were on their way before a pause.
-        """
-        state = self.backoff.get(host)
-        if state is None or self.paused(host):
-            return
-        state.answers += 1
-        if state.answers >= self.forgive_after:
-            self.backoff.pop(host)
+        """A host answered other than 429/503: its strikes are forgotten, unless the answer was on its way before a pause."""
+        if not self.paused(host):
+            self.backoff.pop(host, None)
 
     async def remember(self, redis_client: aioredis.Redis, host: str) -> None:
         """Writes a host's pause and strikes to Redis if they changed (or deletes them once forgotten)."""
