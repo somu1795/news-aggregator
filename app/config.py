@@ -124,8 +124,9 @@ class Settings(BaseSettings):
     GOOGLE_ROUTES: List[GoogleRoute] = [GoogleRoute()]
     # Google is left alone this many minutes after every hour and half hour: from Dec 5, 2026 it
     # refused the first cycle after each, after 3 or 4 requests, though 22 had passed 5 minutes
-    # before. 5 skips one 5-minute cycle each time; 0 never skips
-    GOOGLE_QUIET_MINUTES: int = 5
+    # before. 5 skips one 5-minute cycle each time (a sixth of the day); 0 never skips. Test from Dec 12,
+    # 2026: 0, with pauses of 10 minutes at most
+    GOOGLE_QUIET_MINUTES: int = 0
     BACKOFF_BASE: int = 2
 
     # --- Tagger (topic views) ---
