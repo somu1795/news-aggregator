@@ -23,23 +23,23 @@ regions:
     sources:
     - name: Google News India
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRE55YXpBU0JXVnVMVWxPS0FBUAE?hl=en-IN&gl=IN&ceid=IN:en
-      weight: 0.12
+      weight: 0.1
       label: other
     - name: Google News Singapore
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRFowTW5RU0JXVnVMVk5IS0FBUAE?hl=en-SG&gl=SG&ceid=SG:en
-      weight: 0.06
+      weight: 0.05
       label: other
     - name: Google News Philippines
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRFYyT0dNU0JXVnVMVkJJS0FBUAE?hl=en-PH&gl=PH&ceid=PH:en
-      weight: 0.06
+      weight: 0.05
       label: other
     - name: Google News Pakistan
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRFZ6WWpFU0JXVnVMVkJMS0FBUAE?hl=en-PK&gl=PK&ceid=PK:en
-      weight: 0.05
+      weight: 0.04
       label: other
     - name: Google News Malaysia
       url: https://news.google.com/rss/topics/CAAqJggKIiBDQkFTRWdvSkwyMHZNRGx3Yld0MkVnVmxiaTFOV1NnQVAB?hl=en-MY&gl=MY&ceid=MY:en
-      weight: 0.04
+      weight: 0.03
       label: other
     - name: Google News Israel
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRE56Y0hvU0JXVnVMVWxNS0FBUAE?hl=en-IL&gl=IL&ceid=IL:en
@@ -47,16 +47,16 @@ regions:
       label: other
     - name: BBC Asia
       url: https://feeds.bbci.co.uk/news/world/asia/rss.xml
-      weight: 0.06
+      weight: 0.05
     - name: BBC Middle East
       url: https://feeds.bbci.co.uk/news/world/middle_east/rss.xml
       weight: 0.05
     - name: Al Jazeera
       url: https://www.aljazeera.com/xml/rss/all.xml
-      weight: 0.06
+      weight: 0.05
     - name: Japan Times  # And Kyodo's 5%: its feed went with its redesign (Nov 2026)
       url: https://www.japantimes.co.jp/feed/
-      weight: 0.09
+      weight: 0.07
     - name: Yonhap
       url: https://en.yna.co.kr/RSS/news.xml
       weight: 0.05
@@ -95,6 +95,18 @@ regions:
       weight: 0.02
     - name: Times of Central Asia
       url: https://timesca.com/feed/
+      weight: 0.02
+    - name: OC Media
+      url: https://oc-media.org/feed/
+      weight: 0.03
+    - name: Hurriyet Daily News
+      url: https://www.hurriyetdailynews.com/rss.aspx
+      weight: 0.03
+    - name: Turkish Minute
+      url: https://www.turkishminute.com/feed/
+      weight: 0.02
+    - name: Laotian Times
+      url: https://laotiantimes.com/feed/
       weight: 0.02
     topic_sources:
     - name: Google News India Technology
@@ -165,15 +177,15 @@ regions:
     sources:
     - name: Google News UK
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRGR6YzJNU0JXVnVMVWRDS0FBUAE?hl=en-GB&gl=GB&ceid=GB:en
-      weight: 0.19
+      weight: 0.14
       label: other
     - name: Google News Ireland
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRE55ZERrU0JXVnVMVWxGS0FBUAE?hl=en-IE&gl=IE&ceid=IE:en
-      weight: 0.07
+      weight: 0.06
       label: other
     - name: Politico Europe
       url: https://www.politico.eu/feed/
-      weight: 0.12
+      weight: 0.09
     - name: BBC Europe
       url: https://feeds.bbci.co.uk/news/world/europe/rss.xml
       weight: 0.1
@@ -228,6 +240,18 @@ regions:
     - name: LRT Lithuania
       url: https://www.lrt.lt/en/news-in-english?rss
       weight: 0.02
+    - name: Daily News Hungary
+      url: https://dailynewshungary.com/feed/
+      weight: 0.03
+    - name: Croatia Week
+      url: https://www.croatiaweek.com/feed/
+      weight: 0.02
+    - name: Sarajevo Times
+      url: https://sarajevotimes.com/feed/
+      weight: 0.02
+    - name: Times of Malta
+      url: https://timesofmalta.com/rss
+      weight: 0.02
     topic_sources:
     - name: Google News UK Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-GB&gl=GB&ceid=GB:en
@@ -277,7 +301,7 @@ regions:
     sources:
     - name: Google News US
       url: https://news.google.com/rss/topics/CAAqJggKIiBDQkFTRWdvSkwyMHZNRGxqTjNjd0VnVmxiaTFWVXlnQVAB?hl=en-US&gl=US&ceid=US:en
-      weight: 0.18
+      weight: 0.16
       label: other
     - name: Google News Canada
       url: https://news.google.com/rss/topics/CAAqJggKIiBDQkFTRWdvSkwyMHZNR1F3TmpCbkVnVmxiaTFEUVNnQVAB?hl=en-CA&gl=CA&ceid=CA:en
@@ -327,6 +351,9 @@ regions:
     - name: Barbados Today
       url: https://barbadostoday.bb/feed/
       weight: 0.05
+    - name: St Lucia Times
+      url: https://stluciatimes.com/feed/
+      weight: 0.02
     topic_sources:
     - name: Google News US Technology
       url: https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-US&gl=US&ceid=US:en
@@ -401,15 +428,15 @@ regions:
     sources:
     - name: Google News South Africa
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNR2g2YkhvU0JXVnVMVnBCS0FBUAE?hl=en-ZA&gl=ZA&ceid=ZA:en
-      weight: 0.12
+      weight: 0.1
       label: other
     - name: Google News Nigeria
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRFZqWjNZU0JXVnVMVTVIS0FBUAE?hl=en-NG&gl=NG&ceid=NG:en
-      weight: 0.12
+      weight: 0.1
       label: other
     - name: Google News Kenya
       url: https://news.google.com/rss/topics/CAAqJggKIiBDQkFTRWdvSkwyMHZNREU1Y21jMUVnVmxiaTFMUlNnQVAB?hl=en-KE&gl=KE&ceid=KE:en
-      weight: 0.1
+      weight: 0.08
       label: other
     - name: Google News Ghana
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRE0xWkdzU0JXVnVMVWRJS0FBUAE?hl=en-GH&gl=GH&ceid=GH:en
@@ -421,7 +448,7 @@ regions:
       label: other
     - name: AllAfrica
       url: https://allafrica.com/tools/headlines/rdf/latest/headlines.rdf
-      weight: 0.13
+      weight: 0.1
     - name: BBC Africa
       url: https://feeds.bbci.co.uk/news/world/africa/rss.xml
       weight: 0.09
@@ -445,6 +472,12 @@ regions:
       weight: 0.03
     - name: Radio Dabanga
       url: https://www.dabangasudan.org/en/feed
+      weight: 0.03
+    - name: Africanews
+      url: https://www.africanews.com/feed/rss
+      weight: 0.06
+    - name: RFI Africa
+      url: https://www.rfi.fr/en/africa/rss
       weight: 0.03
     topic_sources:
     - name: Google News Nigeria Technology
