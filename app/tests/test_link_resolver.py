@@ -149,19 +149,22 @@ async def test_googles_pause_outlasts_a_restart(mock_redis, monkeypatch):
 
 @respx.mock
 async def test_googles_pauses_stop_growing_at_their_cap(mock_redis, monkeypatch):
-    """Pauses doubling to 2 h left links undecoded for hours, with Google refusing as often (Dec 11, 2026)."""
+    """
+    Pauses doubling to 2 h left links undecoded for hours, with Google refusing as often (Dec 11, 2026); held at
+    10 min, Google refused the direct connection again minutes after each one (3-6 an hour, Dec 14-16).
+    """
     from types import SimpleNamespace
     from services.feeds import poller as poller_module
     respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(return_value=httpx.Response(429))
     limits = google.gate.routes[0].limits
     pauses, now = [], poller_module.time.monotonic()
     async with httpx.AsyncClient() as client:
-        for n in range(3):
+        for n in range(5):
             monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=lambda: now, time=__import__("time").time))
             await resolve_link(client, mock_redis, f"https://news.google.com/rss/articles/CBMi{n}")
             pauses.append(round(limits.backoff["news.google.com"].until - now))
             now = limits.backoff["news.google.com"].until + 1
-    assert pauses == [settings.GOOGLE_PAUSE_MAX_SECONDS] * 3 and settings.GOOGLE_PAUSE_MAX_SECONDS == settings.FEED_BACKOFF_SECONDS
+    assert pauses == [600, 1200, 2400, 3600, 3600] and settings.GOOGLE_PAUSE_MAX_SECONDS == 3600
 
 @respx.mock
 async def test_a_publisher_refusing_the_redirect_still_gives_its_url(mock_redis):
@@ -411,17 +414,3 @@ async def test_google_may_answer_in_brotli_or_zstandard_as_to_chrome(mock_redis)
         assert await resolve_link(client, mock_redis, GOOGLE_URL) == PUBLISHER_URL
     offered = {e.strip() for e in page.calls.last.request.headers["accept-encoding"].split(",")}
     assert {"gzip", "deflate", "br", "zstd"} <= offered
-
-
-@respx.mock
-async def test_links_wait_while_google_is_left_alone_just_after_the_hour(mock_redis, monkeypatch):
-    from types import SimpleNamespace
-    import time as real_time
-    monkeypatch.setattr(settings, "GOOGLE_QUIET_MINUTES", 5)
-    wall = (real_time.time() // 3600) * 3600 + 2 * 60  # :02
-    monkeypatch.setattr(google, "time", SimpleNamespace(monotonic=real_time.monotonic, time=lambda: wall))
-    page = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(302, headers={"Location": PUBLISHER_URL}))
-    respx.get(PUBLISHER_URL).mock(return_value=httpx.Response(200))
-    async with httpx.AsyncClient() as client:
-        assert await resolve_link(client, mock_redis, GOOGLE_URL) == GOOGLE_URL  # Left for a later refresh
-    assert page.call_count == 0

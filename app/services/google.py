@@ -9,9 +9,9 @@ resolves (services/links), goes through one gate (`gate`):
 - one pace on each: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random
   (a person's clicks aren't a clock's ticks), feeds and links taking turns;
 - one pause on each: a 429/503 to a feed or a link pauses everything through that connection
-  (Retry-After, at most GOOGLE_PAUSE_MAX_SECONDS: 10 min); kept in Redis for a restart. A connection
-  that fails (its proxy down) is set aside for SET_ASIDE_SECONDS while another is open;
-- quiet minutes (none by default): closed for GOOGLE_QUIET_MINUTES after every hour and half hour;
+  (Retry-After, or 10 min doubling, at most GOOGLE_PAUSE_MAX_SECONDS: 1 h; its strikes forgotten only after
+  that long without a refusal); kept in Redis for a restart. A connection that fails (its proxy down) is
+  set aside for SET_ASIDE_SECONDS while another is open;
 - one identity: what Chrome sends (the headers here; its TLS and HTTP/2, services/chrome_transport.py,
   the same Chrome version), and on each connection its own Google cookies (one visitor per address),
   kept in Redis so a restarted refresher is the same visitors;
@@ -57,15 +57,6 @@ def is_google_link(url: str) -> bool:
         return False
 
 
-def quiet() -> bool:
-    """
-    Whether it's the first GOOGLE_QUIET_MINUTES after an hour or half hour, when Google is left alone:
-    from Dec 5, 2026 it refused the first cycle after each, after 3 or 4 requests, though 22 had passed
-    5 minutes before and nothing on the server runs then.
-    """
-    return time.time() // 60 % 30 < settings.GOOGLE_QUIET_MINUTES
-
-
 class Route:
     """
     One connection to Google: direct, or through a proxy (an HTTP proxy on another internet connection),
@@ -80,7 +71,8 @@ class Route:
         self.name = httpx.URL(proxy).host if proxy else "direct"
         # The direct connection's pause keeps the Redis key it had before there were others
         self.limits = HostLimits("google" if proxy is None else f"google-{self.name}",
-                                 max_pause=settings.GOOGLE_PAUSE_MAX_SECONDS)
+                                 max_pause=settings.GOOGLE_PAUSE_MAX_SECONDS,
+                                 forgive_after=settings.GOOGLE_PAUSE_MAX_SECONDS)
         self.extensions = {"route": self}
         self.answers = 0  # Google's answers through it since it last refused
         self.booked = float("-inf")  # When it last took a turn (time.monotonic())
@@ -122,8 +114,8 @@ class Gate:
         self.headers = PAGE_HEADERS
 
     def paused(self, kind: Optional[str] = None) -> bool:
-        """Whether nothing (of that kind: "feed", "link") may be sent to Google: its connections all paused, or a quiet minute."""
-        return quiet() or all(route.paused() for route in self.routes if kind is None or kind in route.kinds)
+        """Whether nothing (of that kind: "feed", "link") may be sent to Google: its connections all paused."""
+        return all(route.paused() for route in self.routes if kind is None or kind in route.kinds)
 
     def sharing(self, kind: str) -> int:
         """How many connections share that kind's turns now (at least 1): the link resolver's rest is shared between them."""
@@ -156,11 +148,11 @@ class Gate:
         `extensions`), or None, and nothing to send, if Google is paused there.
         """
         route = route or self._next_route(kind)
-        if route is None or route.paused() or quiet():
+        if route is None or route.paused():
             return None
         route.booked = time.monotonic()
         await route.limits.take_turn(HOST, random.uniform(settings.GOOGLE_GAP_SECONDS, settings.GOOGLE_GAP_MAX_SECONDS))
-        if route.paused() or quiet():  # Told to slow down while waiting
+        if route.paused():  # Told to slow down while waiting
             return None
         self.counts[kind] += 1
         route.counts["requests"] += 1

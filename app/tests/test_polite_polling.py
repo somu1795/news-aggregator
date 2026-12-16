@@ -234,6 +234,24 @@ def test_an_answer_to_a_request_sent_before_a_pause_does_not_lift_it():
 GOOGLE_FEED = "https://news.google.com/rss/x"
 
 
+def test_a_google_connection_refused_within_the_hour_after_its_pause_keeps_doubling(monkeypatch):
+    """Google answered a few dozen requests after each 10-min pause, then refused again (Dec 14-16, 2026): those answers don't forgive it."""
+    refused = httpx.Response(429, request=httpx.Request("GET", GOOGLE_FEED))
+    answered = httpx.Response(200, request=httpx.Request("GET", GOOGLE_FEED))
+    limits = google.gate.routes[0].limits
+    google.gate.answer(refused)
+    advance(monkeypatch, settings.FEED_BACKOFF_SECONDS + 1)
+    for _ in range(50):
+        google.gate.answer(answered)
+    google.gate.answer(refused)  # The second strike, twice as long
+    assert limits.backoff["news.google.com"].until - poller_module.time.monotonic() == pytest.approx(
+        2 * settings.FEED_BACKOFF_SECONDS, abs=1)
+    advance(monkeypatch, 2 * settings.FEED_BACKOFF_SECONDS + settings.GOOGLE_PAUSE_MAX_SECONDS + 1)
+    google.gate.answer(answered)  # An hour after the pause without a refusal: forgiven
+    assert "news.google.com" not in limits.backoff
+
+
+
 @respx.mock
 async def test_a_google_feed_refused_pauses_link_resolution_too(mock_redis, monkeypatch):
     """One pause for everything sent to Google: told to slow down, the links kept knocking and were refused a minute later (Dec 2026)."""
@@ -536,31 +554,6 @@ async def test_topic_feeds_are_asked_a_slice_a_cycle_each_hosts_spread_over_the_
     assert asked == [2] * (slices + 1)  # The last: the next batch's first slice
     assert len({str(call.request.url) for call in route.calls}) == 2 * slices  # Each asked once a batch
     assert set(results) == {s.name for s in google} and all(results.values())
-
-
-def at_minute(monkeypatch, minute):
-    """Sets Google's gate's wall clock to that minute past the hour (its monotonic clock keeps running)."""
-    wall = (time.time() // 3600) * 3600 + minute * 60
-    monkeypatch.setattr(google, "time", SimpleNamespace(monotonic=time.monotonic, time=lambda: wall))
-
-
-# Google refused the first cycle after every hour and half hour, after 3 requests, though 22 had passed 5 min
-# before (Dec 6, 2026): Google is left alone then, its feeds asked the cycle after, as after a pause
-@respx.mock
-async def test_google_is_left_alone_just_after_the_hour_and_half_hour(mock_redis, monkeypatch):
-    monkeypatch.setattr(settings, "GOOGLE_QUIET_MINUTES", 5)
-    poller = FeedPoller(mock_redis, gates=[google.gate])
-    google_feed = respx.get("https://news.google.com/rss/x").mock(return_value=httpx.Response(200, content=rss("g")))
-    respx.get(FEED).mock(return_value=httpx.Response(200, content=rss("a")))
-    catalog = SimpleNamespace(topic_feeds=[SimpleNamespace(name="Google Sports", url="https://news.google.com/rss/x"),
-                                           SimpleNamespace(name="Outlet Sports", url=FEED)])
-    async with httpx.AsyncClient() as client:
-        at_minute(monkeypatch, 31)
-        results = await poller.fetch_topic_feeds(client, catalog)
-        assert google_feed.call_count == 0 and results["Outlet Sports"]  # Other hosts are asked as usual
-        at_minute(monkeypatch, 36)
-        results = await poller.fetch_topic_feeds(client, catalog)
-    assert google_feed.call_count == 1 and results["Google Sports"]
 
 
 @respx.mock

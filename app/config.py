@@ -108,10 +108,11 @@ class Settings(BaseSettings):
     # quarter of the main tabs' headlines kept Google's link; without either, 150-490 an hour, under 2% (Dec 12)
     GOOGLE_LINK_REST_SECONDS: float = 0.0
     GOOGLE_LINK_REST_MAX_SECONDS: float = 0.0
-    # The longest pause after Google refuses a connection (Retry-After included): Google refused a little more
-    # often (0-12 an hour, Dec 12, 2026) but each cost 10 minutes, not hours. Feed sites' pauses still double
-    # to FEED_BACKOFF_MAX_SECONDS
-    GOOGLE_PAUSE_MAX_SECONDS: int = 600
+    # The longest pause after Google refuses a connection (Retry-After included), and how long after a pause it
+    # must go unrefused for its strikes to be forgotten. 2 h left links undecoded for hours (Dec 5-11, 2026); 10 min,
+    # strikes forgotten at the first answer, let Google refuse the direct connection again minutes after each
+    # pause, 3-6 times an hour (Dec 14-16). Feed sites' pauses still double to FEED_BACKOFF_MAX_SECONDS
+    GOOGLE_PAUSE_MAX_SECONDS: int = 3600
     # Waiting Google links looked up on Bing News instead (services/links/bing.py): one lookup this often
     # (~360 an hour, the ~1,100 waiting on Dec 11, 2026 in ~3 hours)...
     BING_LOOKUP_GAP_SECONDS: float = 10.0
@@ -122,10 +123,6 @@ class Settings(BaseSettings):
     # (services/google.py): Google refused our one address after ~100 answers in a row, whatever the pace,
     # while it answered another connection's (Dec 7, 2026). Default: direct only.
     GOOGLE_ROUTES: List[GoogleRoute] = [GoogleRoute()]
-    # Google is left alone this many minutes after every hour and half hour: from Dec 5, 2026 it
-    # refused the first cycle after each, after 3 or 4 requests, though 22 had passed 5 minutes
-    # before. 5 skips one 5-minute cycle each time; 0 never skips
-    GOOGLE_QUIET_MINUTES: int = 5
     BACKOFF_BASE: int = 2
 
     # --- Tagger (topic views) ---

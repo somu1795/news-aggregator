@@ -101,7 +101,8 @@ class HostLimits:
     """
     Being polite to hosts: requests to one start at least a gap apart (take_turn), and one that
     answers 429/503 is paused (back_off: its Retry-After, or 10 min doubling up to 2 h or max_pause), its
-    strikes forgotten at its first answer after the pause (answered).
+    strikes forgotten at its first answer after the pause (answered), or, with forgive_after, at its first
+    answer that long after the pause.
 
     Pauses and strikes are also kept in Redis (remember, restore), under a scope of their own
     (the feeds', Google's: services/google.py), so a restarted refresher doesn't ask a host that is still
@@ -110,9 +111,10 @@ class HostLimits:
     unavailable a restart just starts without the pauses, as before.
     """
 
-    def __init__(self, scope: str = "feeds", max_pause: Optional[int] = None):
+    def __init__(self, scope: str = "feeds", max_pause: Optional[int] = None, forgive_after: float = 0):
         self.scope = scope
         self.max_pause = max_pause or settings.FEED_BACKOFF_MAX_SECONDS  # The longest pause
+        self.forgive_after = forgive_after  # Seconds after a pause before an answer forgets its strikes
         self.backoff: Dict[str, _HostBackoff] = {}  # By host
         self.next_turn: Dict[str, float] = {}  # By host: when its next request may start (time.monotonic())
         self.saved: Dict[str, Optional[tuple]] = {}  # By host: its pause as last written to Redis
@@ -145,8 +147,12 @@ class HostLimits:
         return seconds
 
     def answered(self, host: str) -> None:
-        """A host answered other than 429/503: its strikes are forgotten, unless the answer was on its way before a pause."""
-        if not self.paused(host):
+        """
+        A host answered other than 429/503: its strikes are forgotten, unless the answer was on its way before a
+        pause or came within forgive_after of its end.
+        """
+        state = self.backoff.get(host)
+        if state and time.monotonic() >= state.until + self.forgive_after:
             self.backoff.pop(host, None)
 
     async def remember(self, redis_client: aioredis.Redis, host: str) -> None:
