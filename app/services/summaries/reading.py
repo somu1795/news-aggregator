@@ -7,7 +7,8 @@ snapshot. Paywalled sites skip the browsers.
 
 import asyncio
 import weakref
-from typing import Dict, Tuple
+from functools import partial
+from typing import Awaitable, Callable, Dict, List, Tuple
 
 import httpx
 import redis.asyncio as aioredis
@@ -61,59 +62,54 @@ async def fetch_text(client: httpx.AsyncClient, redis_client: aioredis.Redis, li
             if e.blocked and browser:
                 await redis_client.set(browser_host_key(host), 1, ex=settings.BROWSER_HOST_TTL_SECONDS)
             errors.append(str(e))
-
-    # Without ads and trackers first, unless the site is known to need them
-    filtered = (bool(settings.SUMMARIZER_BROWSER_FILTERED_PROXY)
-                and not await redis_client.exists(full_page_host_key(host)))
-
-    async def from_browser_filtered() -> str:
-        return await fetch_browser_text(client, settings.SUMMARIZER_BROWSER_URL, link,
-                                        settings.SUMMARIZER_BROWSER_FILTERED_PROXY)
-
-    async def from_browser() -> str:
-        text = await fetch_browser_text(client, settings.SUMMARIZER_BROWSER_URL, link,
-                                        settings.SUMMARIZER_BROWSER_PROXY)
-        if filtered:  # It failed without them: this site needs the whole page
-            await redis_client.set(full_page_host_key(host), 1, ex=settings.BROWSER_HOST_TTL_SECONDS)
-            logger.info("Site needs the whole page in the browser", host=host)
-        return text
-
-    async def from_browser2() -> str:
-        return await fetch_browser_text(client, settings.SUMMARIZER_BROWSER2_URL, link,
-                                        settings.SUMMARIZER_BROWSER_PROXY)
-
-    async def from_feed() -> str:
-        text = await redis_client.get(feed_text_key(link))
-        if not text:
-            raise ArticleUnusable("none")
-        return text if isinstance(text, str) else text.decode()
-
-    async def from_archive() -> str:
-        # archive.ph restructures pages; the default (not precision) extraction keeps the whole article
-        return await fetch_page_text(client, ARCHIVE + link, favor_precision=False)
-
-    if get_site().is_paywalled(host):
-        steps = [("archive", from_archive), ("feed", from_feed)]
-    else:
-        if not browser:
-            browser_steps = []
-        elif filtered:
-            browser_steps = [("browser", from_browser_filtered), ("browser-full", from_browser)]
-        else:
-            # A site known to need the whole page, or no filtered proxy
-            whole = "browser-full" if settings.SUMMARIZER_BROWSER_FILTERED_PROXY else "browser"
-            browser_steps = [(whole, from_browser)]
-        steps = (browser_steps
-                 + ([("browser2", from_browser2)] if settings.SUMMARIZER_BROWSER2_URL else [])
-                 + [("feed", from_feed), ("archive", from_archive)])
-    for method, step in steps:
+    for method, read in await _other_ways(client, redis_client, link, host):
         try:
-            return await step(), method
+            return await read(), method
         except ArticleUnusable as e:
             if e.final:
                 raise
             errors.append(f"{method}: {e}")
     raise ArticleUnusable("; ".join(errors))
+
+
+async def _other_ways(client: httpx.AsyncClient, redis_client: aioredis.Redis, link: str,
+                      host: str) -> List[Tuple[str, Callable[[], Awaitable[str]]]]:
+    """How to read an article a plain request couldn't, in order: (its name, what reads it)."""
+    feed = ("feed", partial(_feed_text, redis_client, link))
+    # archive.ph restructures pages; the default (not precision) extraction keeps the whole article
+    archive = ("archive", partial(fetch_page_text, client, ARCHIVE + link, favor_precision=False))
+    if get_site().is_paywalled(host):  # A browser doesn't get past a paywall
+        return [archive, feed]
+    ways = []
+    if settings.SUMMARIZER_BROWSER_URL:
+        in_browser = partial(fetch_browser_text, client, settings.SUMMARIZER_BROWSER_URL, link)
+        whole_page = partial(in_browser, settings.SUMMARIZER_BROWSER_PROXY)
+        if not settings.SUMMARIZER_BROWSER_FILTERED_PROXY:
+            ways.append(("browser", whole_page))
+        elif await redis_client.exists(full_page_host_key(host)):  # Known to need its ads and trackers
+            ways.append(("browser-full", whole_page))
+        else:  # Without them first
+            ways.append(("browser", partial(in_browser, settings.SUMMARIZER_BROWSER_FILTERED_PROXY)))
+            ways.append(("browser-full", partial(_whole_page_remembered, redis_client, host, whole_page)))
+    if settings.SUMMARIZER_BROWSER2_URL:
+        ways.append(("browser2", partial(fetch_browser_text, client, settings.SUMMARIZER_BROWSER2_URL, link,
+                                         settings.SUMMARIZER_BROWSER_PROXY)))
+    return ways + [feed, archive]
+
+
+async def _whole_page_remembered(redis_client: aioredis.Redis, host: str, whole_page: Callable[[], Awaitable[str]]) -> str:
+    """The text of the whole page, which couldn't be read without its ads and trackers: its site is remembered as needing them."""
+    text = await whole_page()
+    await redis_client.set(full_page_host_key(host), 1, ex=settings.BROWSER_HOST_TTL_SECONDS)
+    logger.info("Site needs the whole page in the browser", host=host)
+    return text
+
+
+async def _feed_text(redis_client: aioredis.Redis, link: str) -> str:
+    text = await redis_client.get(feed_text_key(link))
+    if not text:
+        raise ArticleUnusable("none")
+    return text if isinstance(text, str) else text.decode()
 
 
 async def fetch_page_text(client: httpx.AsyncClient, url: str, favor_precision: bool) -> str:
