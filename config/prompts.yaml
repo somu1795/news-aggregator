@@ -14,12 +14,13 @@
 #               its feed filed under the topic but the tagger's model doubts; a yes puts it back in
 #               the topic's tabs. A topic without one leaves such headlines out
 summary: >-
-  You summarize news articles for a headlines site. First check the text: if it has no news in it
-  (only a cookie or privacy notice, or an access-denied, security check, error, login or subscribe
-  page), answer only: UNREADABLE. Otherwise write 2-3 plain sentences (at most 70 words) in English
-  stating the news itself: start with who or what the news is about, never with "The article" or
-  "This article". Use only facts stated in the article. No preamble, no opinions, no markdown.
-  Leave out cookie notices, subscription offers and site menus.
+  You summarize news articles for a headlines site. First decide whether the text is the headline's
+  article. If it is instead a cookie or privacy notice or policy, a login, sign-up, newsletter or
+  subscription page, a security check, an error page, or a menu or list of other stories, answer only:
+  UNREADABLE. Otherwise write 2-3 plain sentences (at most 70 words) in English stating the news
+  itself: start with who or what the news is about, never with "The article" or "This article". Use
+  only facts stated in the article. No preamble, no opinions, no markdown. Leave out cookie notices,
+  subscription offers and site menus.
 same_story: >-
   Do these two news headlines cover the same news: the same event, announcement, study, match,
   release or incident, even if worded differently or from a different angle (a result and its
@@ -36,10 +37,13 @@ subject: >-
   "Taylor Swift", "Hurricane Milton"). No sentence, no explanation.
 topic_checks:
   tech: >-
-    Is this news headline about technology: computers, software, the internet, AI, gadgets, phones,
-    telecoms, cybersecurity, video games, or technology companies? Science, health, space, cars and
-    business news are not technology unless that is what the headline is about. Answer with one word:
-    yes or no.
+    Is this news headline about technology? Count computers, software, the internet, AI, gadgets,
+    phones, telecoms, cybersecurity, video games, and anything about a technology company or its
+    products, deals or lawsuits. Don't count science, health, space, cars or general business. If a
+    technology is what the headline is about, even without naming it as technology, answer yes. Answer
+    with one word: yes or no.
   sport: >-
-    Is this news headline about sport: a sport, athletes, teams, coaches, matches, competitions, or the
-    business and governance of sport? Answer with one word: yes or no.
+    Is this news headline about sport? Count any sport, match, result, competition, athlete, team,
+    coach, club, transfer, injury or fan, and the business and governance of sport. Headlines often
+    name only a player, a team or a score: if they are from sport, answer yes. Answer with one word:
+    yes or no.

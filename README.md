@@ -113,7 +113,7 @@ What the site is about is in the `config/` folder: `site.yaml` (name, descriptio
 | `HEATMAP_REDIS_PASSWORD` | Password of the heatmap worker's read-only Redis user. **Required.** Generate it the same way. | |
 | `REDIS_PASSWORD`   | Password for Redis. **Required.** Generate with `openssl rand -hex 24`.  | none         |
 | `SUMMARIZER_LLM_URL` | Ollama server for article summaries, e.g. `http://<host>:11434`; empty disables them. | empty |
-| `SUMMARIZER_MODEL` | Ollama model for summaries and story pairs.                              | `qwen3:8b`   |
+| `SUMMARIZER_MODEL` | Ollama model for summaries and story pairs.                              | `gemma4:e4b` |
 | `SUMMARY_TOP_N`    | The first N headlines of every tab get a summary.                        | `20`         |
 | `DEFAULT_THEME`    | `light` or `dark`, for visitors who haven't toggled it with `d`.         | `light`      |
 | `MAX_HEADLINES`    | Headlines per tab.                                                       | `100`        |

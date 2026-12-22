@@ -141,7 +141,7 @@ class Settings(BaseSettings):
     # --- Summarizer (article summaries) ---
     # An Ollama server; empty disables summaries. Set it in .env (e.g. a GPU machine on the tailnet).
     SUMMARIZER_LLM_URL: str = ""
-    SUMMARIZER_MODEL: str = "qwen3:8b"
+    SUMMARIZER_MODEL: str = "gemma4:e4b"
     SUMMARY_TOP_N: int = 20  # The first N items of every view get a summary
     SUMMARY_TTL_SECONDS: int = 7 * 86400
     SUMMARY_FAILED_TTL_SECONDS: int = 86400  # An article that couldn't be summarized isn't retried before this
