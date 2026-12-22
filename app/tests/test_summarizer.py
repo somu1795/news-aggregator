@@ -17,7 +17,7 @@ import catalog as catalog_module
 import services.safe_fetch as safe_fetch
 import site_config
 import summarizer
-from services.summaries import reading
+from services.summaries import llm, reading
 from catalog import Catalog
 from config import settings
 from keys import article_text_key, browser_host_key, feed_text_key, full_page_host_key, snapshot_key, subject_key, summary_key, topic_check_key, topic_checks_pending_key
@@ -755,6 +755,18 @@ async def test_without_both_summaries_the_judge_reads_the_headlines(monkeypatch,
     [[system, user]] = judged_messages(chat)
     assert system["content"] == get_site().prompts.same_story
     assert user["content"] == "Headline 1: Fed holds rates steady\nHeadline 2: Powell says no cut yet"
+
+
+@respx.mock
+async def test_every_question_asks_for_the_same_context_size():
+    # Another size makes Ollama reload the model, before the question and again after it
+    chat = respx.post(f"{LLM}/api/chat").mock(return_value=llm_reply("yes"))
+    async with httpx.AsyncClient() as client:
+        await llm.summarize(client, "A headline", "Its article")
+        await llm.same_story(client, "A headline", "Another")
+        await llm.subject(client, "A headline")
+        await llm.topic_check(client, "Is it about sport?", "A headline")
+    assert [json.loads(call.request.content)["options"].get("num_ctx") for call in chat.calls] == [4096] * 4
 
 
 @respx.mock

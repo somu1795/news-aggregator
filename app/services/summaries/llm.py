@@ -77,7 +77,7 @@ async def same_story(client: httpx.AsyncClient, a: str, b: str, summary_a: Optio
                 "stream": False,
                 "think": False,
                 "keep_alive": "2m",
-                "options": {"temperature": 0, "num_predict": 3},
+                "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 3},
             },
             timeout=httpx.Timeout(settings.SUMMARY_LLM_TIMEOUT, connect=5.0),
         )
