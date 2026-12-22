@@ -510,9 +510,6 @@ regions:
     - name: Google News Kenya Entertainment
       url: https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=en-KE&gl=KE&ceid=KE:en
       label: culture
-    - name: Punch Sports
-      url: https://punchng.com/topics/sports/feed/
-      label: sport
     - name: TechCabal
       url: https://techcabal.com/feed/
       label: tech
@@ -521,9 +518,6 @@ regions:
       label: tech
     - name: BellaNaija
       url: https://www.bellanaija.com/feed/
-      label: culture
-    - name: Punch Entertainment
-      url: https://punchng.com/topics/entertainment/feed/
       label: culture
     - name: Bing News African Tech
       url: https://www.bing.com/news/search?q=african+tech+startups&format=rss&mkt=en-ZA&qft=sortbydate%3d%221%22
