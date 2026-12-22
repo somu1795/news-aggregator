@@ -1,6 +1,6 @@
-// The moon in pixels, and its phase names: shared by the header's icon (retro.js) and the moon page (moon.js).
+// The moon in pixels, and its phase names: shared by the header's icon (headermoon.js) and the moon page (moon.js).
 // Angles in degrees: e is the moon's elongation from the sun (0 new, 180 full), limb the direction of its lit
-// edge on screen and face the turn of its face, as sky.js's moonView gives them (retro.js's skyScene rounds them).
+// edge on screen and face the turn of its face, as sky.js's moonView gives them (headermoon.js's skyScene rounds them).
 (function (root) {
     "use strict";
     var DEGREES = 180 / Math.PI;
@@ -18,7 +18,7 @@
     function litPercent(e) { return Math.round((1 - Math.cos(e / DEGREES)) / 2 * 100); }
 
     // The disc, size x size pixels, as rows of what each pixel shows: null outside it, or "lit", "shade", "crater";
-    // in an eclipse (retro.js's scene.eclipse) "blood" and "blood-crater" in Earth's shadow, or the sun's
+    // in an eclipse (headermoon.js's scene.eclipse) "blood" and "blood-crater" in Earth's shadow, or the sun's
     // "sun-disc", "eclipsed" and "corona" with the moon over it. options: size, e, limb, face, south, eclipse, craters
     function disc(options) {
         var size = options.size, eclipse = options.eclipse, south = options.south;

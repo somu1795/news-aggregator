@@ -1,4 +1,4 @@
-// The sky over the visitor, for the header's moon (retro.js draws it): the moon's phase, how it's tilted,
+// The sky over the visitor, for the header's moon (headermoon.js draws it): the moon's phase, how it's tilted,
 // whether it, the sun, a bright planet or a meteor shower is up, rise and set times, and eclipses.
 // Positions are low precision (Meeus, Astronomical Algorithms; JPL's approximate planetary elements), within
 // a degree or so: plenty for a 16-pixel moon and times to the minute. Eclipses need more, so they come from

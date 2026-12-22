@@ -18,7 +18,7 @@ import hashlib
 import re
 import time
 from collections import Counter
-from typing import Dict, Optional
+from typing import Optional
 from urllib.parse import urlparse
 
 import feedparser

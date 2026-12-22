@@ -20,6 +20,9 @@
     ];
     var PAYWALLED = JSON.parse(document.getElementById("paywalled-data").textContent);
     var SITE_NAME = document.title;  // site.yaml name, set by the server
+    // text.js
+    var ago = PageText.ago, cleanTitle = PageText.cleanTitle, escapeRegExp = PageText.escapeRegExp, highlighted = PageText.highlighted,
+        hostOf = PageText.hostOf, normalize = PageText.normalize, safeUrl = PageText.safeUrl, snippetOf = PageText.snippetOf;
 
     var list = document.getElementById("list");
     var statusEl = document.getElementById("status");
@@ -165,32 +168,8 @@
     }
 
     // --- Helpers ---
-    function safeUrl(url) {
-        try {
-            var parsed = new URL(url);
-            if (parsed.protocol === "https:" || parsed.protocol === "http:") return url;
-        } catch (e) { /* invalid */ }
-        return null;
-    }
-    function hostOf(url) {
-        try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e) { return ""; }
-    }
     function isPaywalled(host) {
         return PAYWALLED.some(function (d) { return host === d || host.endsWith("." + d); });
-    }
-    function ago(seconds) {
-        var s = Math.max(0, Date.now() / 1000 - seconds);
-        if (s < 60) return "just now";
-        if (s < 3600) return Math.floor(s / 60) + "m ago";
-        if (s < 86400) return Math.floor(s / 3600) + "h ago";
-        return Math.floor(s / 86400) + "d ago";
-    }
-    function cleanTitle(title, source) {
-        // Google News appends " - Publisher"; the publisher is already shown below the title
-        var suffix = " - " + source;
-        return source && title.length > suffix.length && title.slice(-suffix.length) === suffix
-            ? title.slice(0, -suffix.length)
-            : title;
     }
     function link(href, text, className) {
         var a = document.createElement("a");
@@ -268,7 +247,7 @@
         render();
     }
 
-    // A "snap" button under each open summary, which saves the headline and summary as an image (saveSnap), and
+    // A "snap" button under each open summary, which saves the headline and summary as an image (snap.js), and
     // with it, by mode: the headline's link copied (image), the link given to the share sheet as the caption (url),
     // or the headline and its link both copied and as the caption (text). Or no snap button (off). Kept under its
     // first name, retroSnippet ("on", from before the modes, is the default)
@@ -321,9 +300,6 @@
     var search = { active: false, query: "", index: null, loadedAt: 0, loading: false, error: null, matches: [], count: 0, olderCount: 0 };
 
     function searching() { return search.active && search.query.trim() !== ""; }
-    function normalize(text) {
-        return (text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    }
     function loadSearchIndex() {
         if (search.loading || (search.index && Date.now() - search.loadedAt < SEARCH_STALE_MS)) return;
         search.loading = true;
@@ -420,58 +396,12 @@
             item.related.push({ title: other.title, link: other.link, source: other.source, comments: other.comments });
         });
     }
-    function escapeRegExp(text) { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
-
     // Highlighting: the searched words (two letters or more) wherever they start a word,
     // found on the normalized text and mapped back to the original's letters ("cafe" marks "Café")
     function highlightWords() {
         if (!searching()) return [];
         var corrected = older.result ? older.result.corrected.map(function (c) { return normalize(c.to); }) : [];
         return normalize(search.query).split(/\s+/).concat(corrected).filter(function (w) { return w.length >= 2; });
-    }
-    function matchRanges(text, words) {
-        if (!words.length || !text) return [];
-        var norm = "", map = [];
-        for (var i = 0; i < text.length; i++) {
-            var n = normalize(text[i]);
-            for (var j = 0; j < n.length; j++) { norm += n[j]; map.push(i); }
-        }
-        var ranges = [];
-        words.forEach(function (w) {
-            var re = new RegExp("(^|[^a-z0-9])(" + escapeRegExp(w) + ")", "g"), m;
-            while ((m = re.exec(norm))) {
-                var start = m.index + m[1].length;
-                ranges.push([map[start], map[start + w.length - 1] + 1]);
-            }
-        });
-        ranges.sort(function (a, b) { return a[0] - b[0]; });
-        var merged = [];
-        ranges.forEach(function (r) {
-            var last = merged[merged.length - 1];
-            if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
-            else merged.push(r.slice());
-        });
-        return merged;
-    }
-    function highlighted(text, words) {  // Text nodes and <mark>s, never HTML
-        var fragment = document.createDocumentFragment(), at = 0;
-        matchRanges(text, words).forEach(function (r) {
-            if (r[0] > at) fragment.appendChild(document.createTextNode(text.slice(at, r[0])));
-            var mark = document.createElement("mark");
-            mark.textContent = text.slice(r[0], r[1]);
-            fragment.appendChild(mark);
-            at = r[1];
-        });
-        if (at < text.length) fragment.appendChild(document.createTextNode(text.slice(at)));
-        return fragment;
-    }
-    function snippetOf(text, words) {  // A few words around the first match, cut at spaces
-        var first = matchRanges(text, words)[0];
-        if (!first) return null;
-        var start = Math.max(0, first[0] - 60), end = Math.min(text.length, first[1] + 90);
-        if (start > 0) start = text.indexOf(" ", start) + 1 || start;
-        if (end < text.length) end = text.lastIndexOf(" ", end) > first[1] ? text.lastIndexOf(" ", end) : end;
-        return (start > 0 ? "\u2026" : "") + text.slice(start, end).trim() + (end < text.length ? "\u2026" : "");
     }
     function updateSearchNote() {
         searchNote.textContent = search.loading ? "loading every tab..." :
@@ -868,7 +798,7 @@
             snap.title = "Save this headline and its summary as an image" + {
                 image: ", and copy its link", url: ", with its link as the caption when shared",
                 text: ", and copy the headline and its link (also the caption when shared)" }[snapMode];
-            snap.addEventListener("click", function () { saveSnap(item, snap); });
+            snap.addEventListener("click", function () { Snap.save(item, snap, snapMode, siteIcons); });
             note.appendChild(document.createTextNode(" · "));
             note.appendChild(snap);
         }
@@ -879,172 +809,6 @@
         setSummaryOpen(block, toggle, item.link, !!openSummaries[item.link]);
         toggle.addEventListener("click", function () { setSummaryOpen(block, toggle, item.link, block.hidden); });
         return { block: block, toggle: toggle };
-    }
-
-    // --- Snap: a headline and its summary as an image, drawn on a canvas in the page's colours ---
-    var SNAP_FOOTER = "news.txt | news.freestuffsthat.work";
-    var SNAP_WIDTH = 640, SNAP_PAD = 28, SNAP_SCALE = 2;  // CSS pixels; drawn at twice that, for sharp text
-
-    // Lines at most `width` wide from runs of text ({ text, font, color }), broken at spaces (a word
-    // longer than a line where it must be), the first starting `indent` in (after an icon): each line
-    // a list of { text, font, color, x }
-    function wrapRuns(ctx, runs, width, indent) {
-        var lines = [], line = [], x = indent || 0, space = false;
-        function measure(text, font) { ctx.font = font; return ctx.measureText(text).width; }
-        function put(text, run) {
-            line.push({ text: text, font: run.font, color: run.color, x: x });
-            x += measure(text, run.font);
-        }
-        function newLine() { lines.push(line); line = []; x = 0; }
-        runs.forEach(function (run) {
-            run.text.split(/(\s+)/).forEach(function (word) {
-                if (!word) return;
-                if (/^\s+$/.test(word)) { space = line.length > 0; return; }
-                var gap = space ? measure(" ", run.font) : 0;
-                space = false;
-                if ((line.length || x > 0) && x + gap + measure(word, run.font) > width) newLine();
-                else x += gap;
-                while (word.length > 1 && x + measure(word, run.font) > width) {
-                    var n = word.length - 1;
-                    while (n > 1 && x + measure(word.slice(0, n), run.font) > width) n--;
-                    put(word.slice(0, n), run);
-                    word = word.slice(n);
-                    newLine();
-                }
-                put(word, run);
-            });
-        });
-        if (line.length) lines.push(line);
-        return lines;
-    }
-
-    // The website's icon as an image to draw, if site icons are on and it loads within 1.5 s; else null
-    function snapIcon(host) {
-        return new Promise(function (resolve) {
-            if (!siteIcons || !host) { resolve(null); return; }
-            var icon = new Image();
-            var timer = setTimeout(function () { resolve(null); }, 1500);
-            icon.onload = function () { clearTimeout(timer); resolve(icon); };
-            icon.onerror = function () { clearTimeout(timer); resolve(null); };
-            icon.src = "/site-icon/" + encodeURIComponent(host);
-        });
-    }
-
-    // The canvas: icon, headline and domain, source and age, the summary with its rule and note, the footer
-    function snapCanvas(item, host, icon) {
-        var canvas = document.createElement("canvas");
-        var ctx = canvas.getContext("2d");
-        if (!ctx) return null;
-        var css = getComputedStyle(document.documentElement);
-        function colour(name) { return css.getPropertyValue(name).trim(); }
-        var family = getComputedStyle(document.body).fontFamily;
-        function font(px) { return px + "px " + family; }
-        var paper = colour("--paper"), ink = colour("--ink"), muted = colour("--muted"), rule = colour("--rule");
-
-        var pad = SNAP_PAD, inner = SNAP_WIDTH - 2 * pad;
-        // As on the page: the icon inline before the headline (1em, then .6ch), its other lines and the source line flush left
-        var iconSize = 17, titleIndent = icon ? iconSize + 6 : 0, summaryX = 14;
-        var TITLE = 26, META = 22, SUMMARY = 22, NOTE = 20, FOOTER = 20;  // Line heights
-        var titleRuns = [{ text: cleanTitle(item.title, item.source), font: font(17), color: ink }];
-        if (host) titleRuns.push({ text: " (" + host + ")", font: font(15), color: muted });
-        var title = wrapRuns(ctx, titleRuns, inner, titleIndent);
-        var summary = wrapRuns(ctx, [{ text: item.summary || "", font: font(14), color: ink }], inner - summaryX);
-
-        var summaryTop = pad + title.length * TITLE + META + 14;
-        var ruleY = summaryTop + summary.length * SUMMARY + NOTE + 18;
-        var height = ruleY + 12 + FOOTER + pad - 6;
-        canvas.width = SNAP_WIDTH * SNAP_SCALE;
-        canvas.height = height * SNAP_SCALE;
-        ctx.scale(SNAP_SCALE, SNAP_SCALE);
-        ctx.fillStyle = paper;
-        ctx.fillRect(0, 0, SNAP_WIDTH, height);
-        ctx.textBaseline = "middle";
-
-        function text(value, x, y, size, color) { ctx.font = font(size); ctx.fillStyle = color; ctx.fillText(value, x, y); }
-        function lines(list, x, top, lineHeight) {
-            list.forEach(function (line, i) {
-                line.forEach(function (part) {
-                    ctx.font = part.font;
-                    ctx.fillStyle = part.color;
-                    ctx.fillText(part.text, x + part.x, top + i * lineHeight + lineHeight / 2);
-                });
-            });
-        }
-        if (icon) {
-            var iconTop = pad + (TITLE - iconSize) / 2;
-            ctx.save();
-            if (ctx.roundRect) {  // Rounded corners, as on the page
-                ctx.beginPath();
-                ctx.roundRect(pad, iconTop, iconSize, iconSize, 2);
-                ctx.clip();
-            }
-            ctx.drawImage(icon, pad, iconTop, iconSize, iconSize);
-            ctx.restore();
-        }
-        lines(title, pad, pad, TITLE);
-        text("\u2068" + item.source + "\u2069 \u00b7 " + ago(item.published), pad, pad + title.length * TITLE + META / 2, 13, muted);
-        ctx.fillStyle = muted;
-        ctx.fillRect(pad, summaryTop, 1, summary.length * SUMMARY + NOTE);  // The summary's rule, as on the page
-        lines(summary, pad + summaryX, summaryTop, SUMMARY);
-        text("machine summary \u00b7 may contain errors", pad + summaryX, summaryTop + summary.length * SUMMARY + NOTE / 2, 12, muted);
-        ctx.strokeStyle = rule;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath();
-        ctx.moveTo(pad, ruleY + 0.5);
-        ctx.lineTo(SNAP_WIDTH - pad, ruleY + 0.5);
-        ctx.stroke();
-        text(SNAP_FOOTER, pad, ruleY + 12 + FOOTER / 2, 12, muted);
-        return canvas;
-    }
-
-    // Saves the snap: the share sheet on phones (save to photos, send to an app), a PNG download elsewhere. By
-    // mode, also copies the link (image) or the headline and link (text), to paste beside it (only on https: browsers
-    // have no clipboard API on plain http), and gives the link (url) or the headline and link (text) to the share
-    // sheet as the caption
-    function saveSnap(item, button) {
-        var href = safeUrl(item.link), host = href ? hostOf(href) : "";
-        var title = cleanTitle(item.title, item.source);
-        var name = "news-" + (normalize(title).replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-|-$/g, "").slice(0, 60) || "snap") + ".png";
-        var both = title + "\n" + href;
-        var copy = !href ? "" : snapMode === "image" ? href : snapMode === "text" ? both : "";
-        var caption = !href ? "" : snapMode === "url" ? href : snapMode === "text" ? both : "";
-        if (copy && navigator.clipboard && navigator.clipboard.writeText) {  // Now, while the click still counts
-            navigator.clipboard.writeText(copy).catch(function () {});  // Not copied: the image is still saved
-        }
-        button.disabled = true;
-        snapIcon(host)
-            .then(function (icon) {
-                var canvas = snapCanvas(item, host, icon);
-                if (!canvas) throw new Error("no canvas");
-                return new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });
-            })
-            .then(function (blob) {
-                if (!blob) throw new Error("no image");
-                var file = new File([blob], name, { type: "image/png" });
-                var phone = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
-                if (phone && navigator.canShare && navigator.canShare({ files: [file] })) {
-                    var data = { files: [file], title: title };
-                    // The caption, where the app takes one (WhatsApp on Android; on iPhones it may drop it)
-                    if (caption) data.text = caption;
-                    return navigator.share(data)
-                        .catch(function (error) { if (error.name !== "AbortError") throw error; });  // Closing the sheet isn't a failure
-                }
-                var url = URL.createObjectURL(blob);
-                var a = document.createElement("a");
-                a.href = url;
-                a.download = name;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
-            })
-            .catch(function () {
-                button.textContent = "snap failed";
-                setTimeout(function () { button.textContent = "snap"; }, 3000);
-            })
-            .then(function () { button.disabled = false; });
     }
 
     // Other outlets' headlines about the same story (folded under this one by the server) and the
@@ -1263,195 +1027,11 @@
         }
         else if (/^[1-9]$/.test(event.key) && VIEWS[Number(event.key) - 1]) selectView(VIEWS[Number(event.key) - 1].id, currentTopic, true);
     });
-    // --- The moon: its phase now, drawn in 24x24 square pixels, with its name. With the visitor's
-    // rough position, the sky there (sky.js): the moon tilted as seen from there and sunk behind the horizon once
-    // set, a small sun by day, stars only at night, the brightest planet, a meteor shower's streaks, eclipses ---
-    var MOON_DATA = JSON.parse(document.getElementById("moon-data").textContent);
-    var MOON_SOUTH = MOON_DATA.south;  // Mirrored: lit on the left while waxing (when the position isn't known)
-    var MOON_POSITION = MOON_DATA.position;  // [latitude, longitude], rounded (Cloudflare's), or null
-    // The icon is 39x24 pixels, one CSS pixel each (so they fall on whole screen pixels at any zoom of 1x, 2x, 3x)
-    var MOON_SIZE = 24, MOON_X = 7;  // The moon's diameter and left edge; the stars are either side of it
-    var MOON_STARS = [[1, 4], [4, 18], [34, 1], [36, 15]];  // At dusk and dawn only the first two
-    var MOON_CLOUD = [[2, 0, 3], [7, 0, 3], [0, 1, 12], [0, 2, 12], [2, 3, 8]];  // The cloud's rows of pixels: x, y, width
-    var MOON_CLOUD_WIDTH = 12, MOON_CLOUD_Y = 2;  // Across the top: lower down, the craters and a cloud looked like a face
-    // The row a set moon's horizon is on: the label's baseline, as the icon is centred on the label (its top half shows above)
-    var MOON_HORIZON = 16;
-    var SUN = [[2, 2, 3], [2, 3, 3], [2, 4, 3], [3, 0, 1], [3, 6, 1], [0, 3, 1], [6, 3, 1], [1, 1, 1], [5, 1, 1], [1, 5, 1], [5, 5, 1]];  // Disc and rays, 7x7
-    var PLANET = { left: [3, 10], right: [33, 9] };  // A steady pixel beside the moon
-    var REDRAW_DEGREES = 3;  // The tilt is redrawn when it has turned this far (less hardly moves a pixel)
-    var COMPASS = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
-    var DEGREES = 180 / Math.PI;
-    var moonEl = document.getElementById("moon");
-    var moonShown = null;
-
-    // Hours until the next full moon (while waxing) or new moon (while waning)
-    function hoursToNext(time, e) {
-        var target = e < 180 ? 180 : 360;
-        for (var h = 1; h < 24 * 31; h++) {
-            var next = Sky.elongation(time + h * 3600000);
-            if (target === 180 ? next >= 180 : next < e) return h;
-            e = next;
-        }
-        return null;
-    }
-
-    // What the icon shows: plain values, rounded, so a change is easy to see (and redrawn only then)
-    function skyScene(now, e) {
-        var scene = { e: Math.round(e), stars: 4 };
-        if (!MOON_POSITION) {
-            scene.limb = e < 180 !== MOON_SOUTH ? -90 : 90;  // Lit on the right while waxing, or mirrored
-            scene.south = MOON_SOUTH;
-            return scene;
-        }
-        var view = Sky.moonView(now, MOON_POSITION), sunAlt = Sky.altitude("sun", now, MOON_POSITION);
-        scene.limb = Math.round(view.limb * DEGREES / REDRAW_DEGREES) * REDRAW_DEGREES;
-        scene.face = Math.round(view.face * DEGREES / REDRAW_DEGREES) * REDRAW_DEGREES;
-        scene.stars = sunAlt < -6 ? 4 : sunAlt < -0.833 ? 2 : 0;  // Night, dusk or dawn, day
-        scene.set = !Sky.isUp("moon", now, MOON_POSITION);
-        if (sunAlt > -0.833) scene.sun = -Math.sin(view.limb) >= 0 ? "right" : "left";  // On the side the lit edge faces
-        var planet = Sky.brightPlanet(now, MOON_POSITION);
-        if (planet) {
-            var moonAz = Sky.horizontal(Sky.sunAndMoon(now).moon, now, MOON_POSITION).az;
-            // Facing the moon, a larger azimuth (further round from north through east) is to the right
-            scene.planet = { name: planet.name, toward: COMPASS[Math.round(planet.az / 45) % 8],
-                side: ((planet.az - moonAz) % 360 + 540) % 360 - 180 > 0 ? "right" : "left" };
-        }
-        var shower = Sky.meteorShower(now, MOON_POSITION);
-        if (shower) scene.shower = shower.name;
-        var eclipse = Sky.eclipse(now, MOON_POSITION);
-        if (eclipse) {
-            scene.eclipse = { kind: eclipse.kind, type: eclipse.type, covered: Math.round(eclipse.covered * 100),
-                at: [Math.round(eclipse.at[0] * 50) / 50, Math.round(eclipse.at[1] * 50) / 50], size: Math.round(eclipse.size * 100) / 100 };
-            if (eclipse.kind === "solar") delete scene.sun;  // It's in the moon's place
-        }
-        return scene;
-    }
-
-    // The icon (39x24 pixels): the moon (24x24, 7 pixels in) or, in a solar eclipse, the sun with the moon over it,
-    // between twinkling stars, with a cloud now and then
-    function skyPixels(scene) {
-        var svg = svgElement("svg", { viewBox: "0 0 39 24", "shape-rendering": "crispEdges", "aria-hidden": "true" });
-        MOON_STARS.slice(0, scene.stars).forEach(function (star, i) {
-            if (!scene.set || star[1] < MOON_HORIZON) svg.appendChild(pixel(star[0], star[1], 1, "star s" + (i + 1)));  // None in the ground
-        });
-        if (scene.planet) svg.appendChild(pixel(PLANET[scene.planet.side][0], PLANET[scene.planet.side][1], 1, "planet"));
-        if (scene.sun) SUN.forEach(function (p) { svg.appendChild(pixel((scene.sun === "right" ? 32 : 0) + p[0], p[1], p[2], "sun")); });
-        var clip = svgElement("clipPath", { id: "moon-disc" });  // The cloud shows only where it crosses the disc
-        var drop = scene.set ? MOON_HORIZON - MOON_SIZE / 2 : 0, bottom = scene.set ? MOON_HORIZON - 1 : MOON_SIZE - 1, eclipse = scene.eclipse;
-        // What each of the disc's pixels shows (moonart.js)
-        var disc = MoonArt.disc({ size: MOON_SIZE, e: scene.e, limb: scene.limb, face: scene.face, south: scene.south,
-            eclipse: eclipse, craters: MoonArt.CRATERS });
-        for (var y = 0; y < MOON_SIZE; y++) {
-            var first = null, last = null, run = null;  // Pixels of one kind side by side are drawn as one
-            for (var x = 0; x < MOON_SIZE; x++) {
-                var kind = disc[y][x];
-                if (kind === null || y + drop > bottom) { run = null; continue; }
-                if (first === null) first = x;
-                last = x;
-                if (run && run.getAttribute("class") === kind) run.setAttribute("width", Number(run.getAttribute("width")) + 1);
-                else svg.appendChild(run = pixel(MOON_X + x, y + drop, 1, kind));
-            }
-            if (first !== null) clip.appendChild(pixel(MOON_X + first, y + drop, last - first + 1));
-        }
-        if (scene.set) svg.appendChild(pixel(0, MOON_HORIZON, 39, "horizon"));
-        svg.appendChild(clip);
-        var cloud = svgElement("g", { "class": "cloud" });  // Starts left of the moon; the CSS animation moves it across
-        MOON_CLOUD.forEach(function (run) { cloud.appendChild(pixel(run[0] - MOON_CLOUD_WIDTH, MOON_CLOUD_Y + run[1], run[2])); });
-        var clipped = svgElement("g", { "clip-path": "url(#moon-disc)" });
-        clipped.appendChild(cloud);
-        svg.appendChild(clipped);
-        if (scene.shower) {  // A streak with a fading tail, now and then (the CSS animation; one of three paces)
-            var meteor = svgElement("g", { "class": "meteor m" + (1 + Math.floor(Math.random() * 3)) });
-            [[0, 0, 1], [1, 0, 0.7], [2, -1, 0.5], [3, -1, 0.3]].forEach(function (p) {
-                var streak = pixel(28 + p[0], 4 + p[1], 1);
-                streak.setAttribute("opacity", p[2]);
-                meteor.appendChild(streak);
-            });
-            svg.appendChild(meteor);
-        }
-        return svg;
-    }
-
-    function svgElement(name, attributes) {
-        var element = document.createElementNS("http://www.w3.org/2000/svg", name);
-        Object.keys(attributes).forEach(function (key) { element.setAttribute(key, attributes[key]); });
-        return element;
-    }
-
-    function pixel(x, y, width, className) {  // A row of square pixels
-        var attributes = { x: x, y: y, width: width, height: 1 };
-        if (className) attributes["class"] = className;
-        return svgElement("rect", attributes);
-    }
-
-    // A time on the visitor's clock, 24-hour (by hand: the browser's own formatting is slow to start, ~12 ms on load)
-    function clock(time) {
-        var d = new Date(time), h = d.getHours(), m = d.getMinutes();
-        return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
-    }
-
-    // The next rise and set of the sun or moon, kept until one of them (or an hour) has passed: a day's search each time is wasted
-    var riseSets = {};
-    function nextRiseSet(body, now) {
-        var kept = riseSets[body];
-        if (!kept || now >= kept.until) {
-            var found = Sky.riseSet(body, now, MOON_POSITION);
-            kept = riseSets[body] = { found: found, until: Math.min(found.rise || Infinity, found.set || Infinity, now + 3600000) };
-        }
-        return kept.found;
-    }
-
-    // The tooltip's sky: an eclipse, when the moon and sun next rise or set, the planet, the meteor shower
-    function skyNotes(now, scene) {
-        var notes = [], eclipse = scene.eclipse;
-        if (eclipse) {
-            var name = eclipse.type + " " + eclipse.kind + " eclipse";
-            notes.push(name.charAt(0).toUpperCase() + name.slice(1) + (eclipse.type === "partial" ? ", " + eclipse.covered +
-                (eclipse.kind === "solar" ? "% of the sun covered" : "% of the moon in Earth's shadow") : ""));
-        }
-        ["moon", "sun"].forEach(function (body) {
-            var up = Sky.isUp(body, now, MOON_POSITION), next = nextRiseSet(body, now)[up ? "set" : "rise"];
-            notes.push(next ? body + (up ? "set " : "rise ") + clock(next) : "the " + body + " doesn't " + (up ? "set" : "rise") + " today");
-        });
-        if (scene.planet) notes.push(scene.planet.name + " in the " + scene.planet.toward);
-        if (scene.shower) notes.push(scene.shower + " meteor shower");
-        return notes;
-    }
-
-    function renderMoon() {
-        if (!window.Sky || !window.MoonArt) return;  // sky.js or moonart.js didn't load: no moon, the rest of the page as usual
-        var now = Date.now();
-        var e = Sky.elongation(now);
-        var percent = MoonArt.litPercent(e);
-        var name = percent === 0 ? "new moon" : percent === 100 ? "full moon" : MoonArt.phaseName(e);
-        var label = name === "new moon" || name === "full moon" ? name : name + " " + percent + "%";
-        var scene = skyScene(now, e);
-        var hours = hoursToNext(now, e);
-        var next = e < 180 ? "full moon" : "new moon";
-        var when = hours === null ? "" : hours < 12 ? " today" : hours < 36 ? " tomorrow" : " in " + Math.round(hours / 24) + " days";
-        var title = name.charAt(0).toUpperCase() + name.slice(1) + " · " + percent + "% lit" + (name === next ? "" : " · " + next + when) +
-            (MOON_POSITION ? " · " + skyNotes(now, scene).join(" · ") : "");
-        if (scene.eclipse) label = scene.eclipse.type + " " + scene.eclipse.kind + " eclipse" + (scene.eclipse.type === "partial" ? " " + scene.eclipse.covered + "%" : "");
-        var key = label + JSON.stringify(scene);
-        if (key !== moonShown) {
-            moonShown = key;
-            moonEl.textContent = "";
-            var text = document.createElement("span");
-            text.textContent = label;
-            moonEl.appendChild(text);
-            moonEl.appendChild(skyPixels(scene));
-        }
-        if (moonEl.title !== title) {
-            moonEl.title = title;
-            moonEl.setAttribute("aria-label", "Moon: " + title);
-        }
-    }
-
     setInterval(function () {
         updateStatus();  // Keep "updated Xm ago" honest
         autoRefreshIfDue();
         summariesIfDue();
-        renderMoon();
+        if (window.HeaderMoon) HeaderMoon.render();
     }, 30000);
 
     renderBypass();
@@ -1461,7 +1041,7 @@
     renderAutoRefresh();
     renderBackAction();
     renderInstall();
-    renderMoon();
+    if (window.HeaderMoon) HeaderMoon.render();
     // A view in the URL wins (shared links); otherwise reopen the last one viewed (the rule is retro.html's firstTab,
     // which has already asked for that tab's headlines)
     var first = window.firstTab();
