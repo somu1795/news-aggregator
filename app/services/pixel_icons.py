@@ -78,8 +78,8 @@ def pixelate(data: bytes) -> Optional[Dict[Tuple[int, int], RGB]]:
     square = _square(load(data))
     side = GRID * CELL
     detail = _resize(square, side, Image.NEAREST if square.width < side else Image.BOX)
-    averaged = list(_resize(detail, GRID, Image.BOX).getdata())
-    source = list(detail.getdata())
+    averaged = list(_resize(detail, GRID, Image.BOX).get_flattened_data())
+    source = list(detail.get_flattened_data())
     opaque = [p[:3] for p in source if p[3] >= 128]
     if not opaque:
         return None
