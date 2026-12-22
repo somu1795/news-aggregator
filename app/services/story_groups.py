@@ -67,7 +67,7 @@ async def group_stories(client: httpx.AsyncClient, views: Dict[str, List[Dict]],
                 timeout=settings.STORY_GROUP_TIMEOUT,
             )
             response.raise_for_status()
-            group_of = {h["title"]: g for h, g in zip(headlines, response.json()["groups"])}
+            group_of = {h["title"]: g for h, g in zip(headlines, response.json()["groups"], strict=True)}
         except Exception as e:  # Optional: publish ungrouped rather than not at all
             logger.warning("Stories not grouped", error=str(e) or type(e).__name__)
     grouped = {view: collapse(items, group_of)[:settings.MAX_HEADLINES if cut else None] for view, items in views.items()}

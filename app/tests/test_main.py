@@ -747,3 +747,36 @@ def test_help_page_answers_head(client):
 
 def test_the_page_links_to_help(client):
     assert re.search(r'<a href="/help"[^>]*>help</a>', client.get("/", headers={"Accept": "text/html"}).text)
+
+
+def test_the_api_schema_is_only_served_with_its_docs(client):
+    assert client.get("/openapi.json").status_code == 404
+
+
+@pytest.mark.parametrize("address, counted_as", [
+    ("203.0.113.7", "203.0.113.7"),
+    ("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64"),  # A connection has at least a /64 of its own
+    ("2001:db8:1:2:bbbb::9", "2001:db8:1:2::/64"),
+    ("::ffff:203.0.113.7", "::ffff:203.0.113.7"),
+    ("not an address", "not an address"),
+])
+def test_request_limits_count_an_ipv6_connection_once(address, counted_as):
+    assert get_real_ip(Request({"type": "http", "headers": [(b"x-real-ip", address.encode())]})) == counted_as
+
+
+async def test_snapshots_are_compressed_one_at_a_time(mock_redis, monkeypatch):
+    running, most = [], []
+
+    def slow(body):
+        running.append(1)
+        most.append(len(running))
+        time.sleep(0.01)
+        running.pop()
+        return b"x"
+    monkeypatch.setattr(headlines_cache, "_ENCODERS", {"gzip": slow})
+    cache = headlines_cache.HeadlinesCache(mock_redis, ["a", "b", "c", "d"])
+    for view in "abcd":
+        await mock_redis.set(headlines_cache.snapshot_key(view), json.dumps({"fetched_at": 1, "expires_at": 2, "view": view}))
+    await cache.warm()
+    await cache.compressed()
+    assert len(most) == 4 and max(most) == 1

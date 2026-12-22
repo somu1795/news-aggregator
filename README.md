@@ -111,6 +111,7 @@ What the site is about is in the `config/` folder: `site.yaml` (name, descriptio
 | `APP_MEM_LIMIT`    | Max memory for each app container (e.g., `512m`, `2G`).                  | `2G`         |
 | `RENDER_GID`       | Host group id owning the NPU (`getent group render`), for the tagger.    | `991`        |
 | `HEATMAP_REDIS_PASSWORD` | Password of the heatmap worker's read-only Redis user. **Required.** Generate it the same way. | |
+| `APP_REDIS_PASSWORD` | Password of the web app's own Redis user, which can't change the headlines. **Required.** Generate it the same way. | |
 | `REDIS_PASSWORD`   | Password for Redis. **Required.** Generate with `openssl rand -hex 24`.  | none         |
 | `SUMMARIZER_LLM_URL` | Ollama server for article summaries, e.g. `http://<host>:11434`; empty disables them. | empty |
 | `SUMMARIZER_MODEL` | Ollama model for summaries and story pairs.                              | `gemma4:e4b` |
@@ -127,7 +128,7 @@ What the site is about is in the `config/` folder: `site.yaml` (name, descriptio
 
 For what needs reviewing and when (pinned versions, feeds, lists), see [MAINTENANCE.md](MAINTENANCE.md).
 
-`scripts/backup.sh` runs daily at 03:30 UTC from the `pi` user's crontab and writes to `/mnt/media/app_bkp/news_aggregator` (its log, `backup.log`, is there too). Each run saves a dated, compressed archive with a checksum:
+`scripts/backup.sh` runs daily at 03:30 UTC from the `pi` user's crontab and writes to `/mnt/media/app_bkp/news_aggregator` (its log, `backup.log`, is there too), readable by that user only. Each run saves a dated, compressed archive with a checksum:
 
 - the **project folder** as it is: code, `.git` (including commits not pushed yet), `.env` (secrets: keep the backup disk private), and untracked notes;
 - **Redis's** snapshot (`dump.rdb`: published views, summaries, resolved links, site icons, which sites need the browser);

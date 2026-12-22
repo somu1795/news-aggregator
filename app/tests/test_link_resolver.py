@@ -154,13 +154,15 @@ async def test_googles_pauses_stop_growing_at_their_cap(mock_redis, monkeypatch)
     10 min, Google refused the direct connection again minutes after each one (3-6 an hour, Dec 14-16).
     """
     from types import SimpleNamespace
-    from services.feeds import poller as poller_module
+    from services.feeds import host_limits, poller as poller_module
     respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(return_value=httpx.Response(429))
     limits = google.gate.routes[0].limits
     pauses, now = [], poller_module.time.monotonic()
     async with httpx.AsyncClient() as client:
         for n in range(5):
-            monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=lambda: now, time=__import__("time").time))
+            clock_now = SimpleNamespace(monotonic=lambda: now, time=__import__("time").time)
+            monkeypatch.setattr(poller_module, "time", clock_now)
+            monkeypatch.setattr(host_limits, "time", clock_now)
             await resolve_link(client, mock_redis, f"https://news.google.com/rss/articles/CBMi{n}")
             pauses.append(round(limits.backoff["news.google.com"].until - now))
             now = limits.backoff["news.google.com"].until + 1

@@ -1,5 +1,5 @@
 """
-The archive's search index: built once per refresh cycle by the refresher, into a
+The archive's search index: built every ARCHIVE_INDEX_SECONDS by the refresher, into a
 file next to the archive (INDEX_NAME), which every app worker maps into memory. A
 search of older headlines (services/archive_search.py) then finds its matches without
 asking SQLite, and the workers share one copy of the index (the system's file cache).
@@ -18,14 +18,15 @@ running finish on the old one. A bitmap is read from the file when a search need
 searches use SQLite alone.
 """
 
+import asyncio
 import bisect
-import ctypes
 import json
 import logging
 import mmap
 import os
 import sqlite3
 import struct
+import sys
 import threading
 import time
 from array import array
@@ -48,7 +49,26 @@ def index_path() -> str:
     return os.path.join(os.path.dirname(settings.ARCHIVE_PATH), INDEX_NAME)
 
 
-# --- Writing (the refresher) ---
+# --- Writing (the refresher, in a process of its own: write_apart) ---
+
+async def write_apart() -> Dict:
+    """
+    write(), in a process of its own (this module's main), so its memory is given back when it ends, and if memory
+    runs out the build is lost, not the refresher. Raises RuntimeError with its last line if it fails.
+    """
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "services.archive_index", cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        env={**os.environ, "ARCHIVE_PATH": settings.ARCHIVE_PATH}, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await process.communicate()
+    except BaseException:  # The refresh was cut off: never leave the build running
+        process.kill()
+        await process.wait()
+        raise
+    if process.returncode != 0:
+        raise RuntimeError((err.decode(errors="replace").strip().splitlines() or [f"exit code {process.returncode}"])[-1])
+    return json.loads(out)
+
 
 def write() -> Dict:
     """Builds the index from the archive and puts it in place of the previous one; returns what it measured."""
@@ -67,73 +87,85 @@ def write() -> Dict:
         if os.path.exists(path + ".tmp"):  # A disk filled up midway: don't leave 20 MB behind
             os.remove(path + ".tmp")
         raise
-    try:  # The build's working memory goes back to the system, not to the allocator's free lists
-        ctypes.CDLL("libc.so.6").malloc_trim(0)
-    except (OSError, AttributeError):
-        pass
     return {"headlines": headlines, "words": words, "mb": round(size / 2**20, 1), "seconds": round(time.monotonic() - started, 2)}
 
 
-def _build(db: sqlite3.Connection):
-    words: List[str] = []
-    all_docs: List[BitMap] = []
-    title_docs: List[BitMap] = []
-    db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp.words USING fts5vocab(main, items_search, 'instance')")
-    term, docs, titles = None, [], []
+class _Bitmaps:
+    """Bitmaps, serialized one after another as they come, and where each starts (one more offset: the end)."""
 
-    def add():
-        if term is not None:
-            words.append(term)
-            all_docs.append(BitMap(docs))
-            title_docs.append(BitMap(titles))
-    for word, doc, column in db.execute("SELECT term, doc, col FROM temp.words"):  # In word order
-        if word != term:
-            add()
-            term, docs, titles = word, [], []
-        docs.append(doc)
-        if column == "title":
-            titles.append(doc)
-    add()
-    groups: Dict[str, List[int]] = {}
-    for i, word in enumerate(words):
+    def __init__(self) -> None:
+        self.data, self.at = bytearray(), array("Q", [0])
+
+    def add(self, bitmap: BitMap) -> None:
+        if bitmap:
+            self.data += bitmap.serialize()
+        self.at.append(len(self.data))
+
+
+def _build(db: sqlite3.Connection):
+    """
+    The file's sections, and how many headlines and words it has. Built a word at a time, as SQLite
+    reads them: holding every word's bitmaps until the end took over twice the memory (460 MB at 467,000
+    headlines, Dec 2026), and the index grows with the archive.
+    """
+    words: List[str] = []
+    counts = array("Q")
+    sets = {name: _Bitmaps() for name in ("word_all", "word_title", "prefix_all", "prefix_title")}
+    prefixes: Dict[str, Tuple[BitMap, BitMap]] = {}
+    db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp.words USING fts5vocab(main, items_search, 'instance')")
+    for word, docs, titles in db.execute(  # In word order
+            "SELECT term, group_concat(doc), group_concat(CASE WHEN col = 'title' THEN doc END) FROM temp.words GROUP BY term"):
+        anywhere, in_title = _bitmap_of(docs), _bitmap_of(titles)
+        words.append(word)
+        counts.append(len(anywhere))
+        sets["word_all"].add(anywhere)
+        sets["word_title"].add(in_title)
         for n in range(1, min(PREFIX_LETTERS, len(word)) + 1):
-            groups.setdefault(word[:n], []).append(i)
-    prefixes = sorted(groups)
-    rows = db.execute("SELECT id, story, coalesce(published, first_seen) FROM items").fetchall()
-    max_id = max((r[0] for r in rows), default=0)
-    story = array("q", bytes(8 * (max_id + 1)))  # By id; 0: none
-    members: Dict[int, List[int]] = {}
-    for i, s, _ in sorted(rows, key=lambda r: (-r[2], r[0])):  # Newest first
-        if s is not None:
-            story[i] = s
-            members.setdefault(s, []).append(i)
-    keys = sorted(members)
-    starts = array("Q", [0])
-    for s in keys:
-        starts.append(starts[-1] + len(members[s]))
+            of_prefix = prefixes.setdefault(word[:n], (BitMap(), BitMap()))
+            of_prefix[0].update(anywhere)
+            of_prefix[1].update(in_title)
+    names = sorted(prefixes)
+    for prefix in names:
+        anywhere, in_title = prefixes.pop(prefix)
+        sets["prefix_all"].add(anywhere)
+        sets["prefix_title"].add(in_title)
+    headlines, story, keys, starts, members = _stories(db)
     sections = {
         "words": "\n".join(words).encode(),
-        "counts": array("Q", [len(b) for b in all_docs]).tobytes(),
-        **_bitmaps("word_all", all_docs),
-        **_bitmaps("word_title", title_docs),
-        "prefixes": "\n".join(prefixes).encode(),
-        **_bitmaps("prefix_all", [BitMap.union(EMPTY, *[all_docs[i] for i in groups[p]]) for p in prefixes]),
-        **_bitmaps("prefix_title", [BitMap.union(EMPTY, *[title_docs[i] for i in groups[p]]) for p in prefixes]),
+        "counts": counts.tobytes(),
+        "prefixes": "\n".join(names).encode(),
         "story": story.tobytes(),
-        "story_keys": array("q", keys).tobytes(),
+        "story_keys": keys.tobytes(),
         "story_starts": starts.tobytes(),
-        "story_members": array("Q", [i for s in keys for i in members[s]]).tobytes(),
+        "story_members": members.tobytes(),
     }
-    return sections, len(rows), len(words)
+    for name, bitmaps in sets.items():
+        sections[name], sections[name + "_at"] = bitmaps.data, bitmaps.at.tobytes()
+    return sections, headlines, len(words)
 
 
-def _bitmaps(name: str, bitmaps: List[BitMap]) -> Dict[str, bytes]:
-    """The bitmaps, serialized one after another, and where each starts (one more offset: the end)."""
-    blobs = [b.serialize() if b else b"" for b in bitmaps]
-    offsets = array("Q", [0])
-    for blob in blobs:
-        offsets.append(offsets[-1] + len(blob))
-    return {name: b"".join(blobs), name + "_at": offsets.tobytes()}
+def _bitmap_of(ids: Optional[str]) -> BitMap:
+    """The headline ids of a comma-separated list (SQLite's group_concat; None: no ids)."""
+    return BitMap(array("I", map(int, ids.split(",")))) if ids else BitMap()
+
+
+def _stories(db: sqlite3.Connection):
+    """How many headlines there are; each one's story by its id (0: none); and every story, where its headlines start, and those, newest first."""
+    headlines = 0
+    max_id = db.execute("SELECT max(id) FROM items").fetchone()[0] or 0
+    story = array("q", bytes(8 * (max_id + 1)))
+    keys, starts, members = array("q"), array("Q"), array("Q")
+    for headline, its_story in db.execute("SELECT id, story FROM items ORDER BY story, coalesce(published, first_seen) DESC, id"):
+        headlines += 1
+        if its_story is None:
+            continue
+        story[headline] = its_story
+        if not keys or keys[-1] != its_story:
+            keys.append(its_story)
+            starts.append(len(members))
+        members.append(headline)
+    starts.append(len(members))
+    return headlines, story, keys, starts, members
 
 
 def _write_sections(f, sections: Dict[str, bytes], meta: Dict) -> int:
@@ -265,3 +297,9 @@ def start() -> None:
             time.sleep(CHECK_SECONDS)
 
     threading.Thread(target=keep_loaded, name="archive-index", daemon=True).start()
+
+
+if __name__ == "__main__":
+    with open("/proc/self/oom_score_adj", "w") as f:  # If the container runs out of memory, this goes first, not the refresher
+        f.write("1000")
+    print(json.dumps(write()))

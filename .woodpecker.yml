@@ -64,6 +64,7 @@ steps:
         API_RATE_LIMIT=${API_RATE_LIMIT}
         UVICORN_WORKERS=${UVICORN_WORKERS}
         HEATMAP_REDIS_PASSWORD=unused-in-build
+        APP_REDIS_PASSWORD=unused-in-build
         REDIS_PASSWORD=unused-in-build
         EOF
         docker compose build
@@ -82,6 +83,8 @@ steps:
         export COMPOSE_IMAGE_APP=news-aggregator-app
         export COMPOSE_IMAGE_CADDY=news-aggregator-caddy
         export COMPOSE_IMAGE_TAGGER=news-aggregator-tagger
+        export COMPOSE_IMAGE_HEATMAP=news-aggregator-heatmap
+        export COMPOSE_IMAGE_SMOKESCREEN=news-aggregator-smokescreen
         SHORT_TAG=$(echo ${CI_COMMIT_SHA} | cut -c1-7)
         echo "Using IMAGE_TAG=$SHORT_TAG"
         echo "Registry: $REGISTRY"
@@ -100,3 +103,13 @@ steps:
         docker tag ${COMPOSE_IMAGE_TAGGER}:latest ${REGISTRY}/${COMPOSE_IMAGE_TAGGER}:latest
         docker push ${REGISTRY}/${COMPOSE_IMAGE_TAGGER}:${SHORT_TAG}
         docker push ${REGISTRY}/${COMPOSE_IMAGE_TAGGER}:latest
+
+        docker tag ${COMPOSE_IMAGE_HEATMAP}:latest ${REGISTRY}/${COMPOSE_IMAGE_HEATMAP}:${SHORT_TAG}
+        docker tag ${COMPOSE_IMAGE_HEATMAP}:latest ${REGISTRY}/${COMPOSE_IMAGE_HEATMAP}:latest
+        docker push ${REGISTRY}/${COMPOSE_IMAGE_HEATMAP}:${SHORT_TAG}
+        docker push ${REGISTRY}/${COMPOSE_IMAGE_HEATMAP}:latest
+
+        docker tag ${COMPOSE_IMAGE_SMOKESCREEN}:latest ${REGISTRY}/${COMPOSE_IMAGE_SMOKESCREEN}:${SHORT_TAG}
+        docker tag ${COMPOSE_IMAGE_SMOKESCREEN}:latest ${REGISTRY}/${COMPOSE_IMAGE_SMOKESCREEN}:latest
+        docker push ${REGISTRY}/${COMPOSE_IMAGE_SMOKESCREEN}:${SHORT_TAG}
+        docker push ${REGISTRY}/${COMPOSE_IMAGE_SMOKESCREEN}:latest

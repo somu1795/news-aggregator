@@ -11,7 +11,7 @@ user traffic never triggers upstream fetches. Items carry their article
 summary when the summarizer (summarizer.py) has made one. Every published
 item is also kept in the archive (services/archive.py), when ARCHIVE_PATH is set,
 with its story, which the refresher keeps up to date there (sync_stories), and the
-archive's search index is written for the app after each cycle (write_search_index).
+archive's search index is written for the app every ARCHIVE_INDEX_SECONDS (write_search_index).
 Every fetched headline is copied to a stream for the heatmap service (services/heatmap_stream.py).
 
 If a refresh fails, or a view comes back empty, that view's previous snapshot
@@ -31,7 +31,7 @@ import structlog
 
 from catalog import get_catalog
 from config import settings
-from keys import feed_text_key, refresh_started_key, snapshot_key, summary_key
+from keys import feed_text_key, published_key, refresh_started_key, snapshot_key, summary_key
 from logging_config import configure_logging
 from models import APIResponse
 from services import archive_index
@@ -91,6 +91,7 @@ async def publish(redis_client: aioredis.Redis, views: Dict[str, List[Dict]], fe
                 expires_at=fetched_at + settings.REFRESH_INTERVAL_SECONDS,
             )
             pipe.set(snapshot_key(view), snapshot.model_dump_json())
+        pipe.set(published_key(), str(time.time()))  # After them: whoever sees it sees them
         await pipe.execute()
     if settings.ARCHIVE_PATH:
         try:
@@ -165,7 +166,7 @@ async def write_search_index() -> None:
     if not settings.ARCHIVE_PATH or time.monotonic() - _index_written < settings.ARCHIVE_INDEX_SECONDS:
         return
     try:
-        logger.info("Wrote the archive's search index", **await asyncio.to_thread(archive_index.write))
+        logger.info("Wrote the archive's search index", **await archive_index.write_apart())
         _index_written = time.monotonic()
     except Exception as e:
         logger.warning("Archive search index not written", error=str(e) or type(e).__name__)
@@ -198,7 +199,7 @@ async def sync_stories(http_client: httpx.AsyncClient) -> None:
                 json={"items": [{"title": title, "source": source} for _, title, source in missing]},
                 timeout=settings.TAGGER_TIMEOUT)
             response.raise_for_status()
-            given = [(i, story) for (i, _, _), story in zip(missing, response.json()["stories"]) if story is not None]
+            given = [(i, story) for (i, _, _), story in zip(missing, response.json()["stories"], strict=True) if story is not None]
             if not given:
                 break
             await asyncio.to_thread(set_stories, given)

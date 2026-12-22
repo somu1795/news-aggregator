@@ -15,6 +15,7 @@
 #   restore.sh, latest.tar.zst (link), last-success, backup.log
 # Keeps the newest KEEP (8) archives per destination and the images they use.
 set -euo pipefail
+umask 077  # The archives hold .env's passwords: for this user only
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DESTS=("$@")

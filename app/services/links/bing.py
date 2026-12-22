@@ -30,6 +30,7 @@ from config import settings
 from services import links
 from services.feeds.parse import article_link
 from services.links.google_news import RESOLVED_URL_PREFIX, RESOLVED_URL_TTL
+from services.titles import clean_title
 
 logger = structlog.get_logger(__name__)
 
@@ -65,12 +66,6 @@ def _on_site(link: str, site: str) -> bool:
     return host == site or host.endswith("." + site)
 
 
-def search_title(headline: Dict) -> str:
-    """The headline's title without the " - Publisher" Google appends."""
-    title, suffix = headline["title"], " - " + headline["source"]
-    return title[:-len(suffix)] if len(title) > len(suffix) and title.endswith(suffix) else title
-
-
 async def find(client: httpx.AsyncClient, title: str, site: str) -> Optional[str]:
     """The publisher's link for the headline `title` on `site`, as Bing News lists it; None if it doesn't. BingRefused."""
     try:
@@ -100,7 +95,7 @@ async def look_up_waiting(client: httpx.AsyncClient, redis_client: aioredis.Redi
         if not links.looked_for(link) or await redis_client.exists(tried_key(link), f"{RESOLVED_URL_PREFIX}{link}"):
             continue  # No longer shown, tried lately, or Google's resolver has it
         try:
-            publisher_link = await find(client, search_title(headline), headline["site"])
+            publisher_link = await find(client, clean_title(headline["title"], headline["source"]), headline["site"])
         except BingRefused as e:
             counts["refused"] += 1
             await redis_client.set(PAUSE_KEY, 1, ex=settings.BING_PAUSE_SECONDS)

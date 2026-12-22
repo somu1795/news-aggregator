@@ -68,7 +68,9 @@ MODEL_DIR = Path(os.environ.get("MODEL_DIR", "/models/bge-small-en-v1.5"))
 STORY_MODEL_DIR = Path(os.environ.get("STORY_MODEL_DIR", "/models/multilingual-e5-small"))
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DEVICE = os.environ.get("TAGGER_DEVICE", "NPU")
-RETRAIN_INTERVAL_HOURS = float(os.environ.get("RETRAIN_INTERVAL_HOURS", "24"))
+# Weekly: every daily attempt from Nov 12 to Dec 22, 2026 scored below the classifier it was to replace (0.65-0.67
+# against 0.714), at 1-2 minutes of 8 CPUs each
+RETRAIN_INTERVAL_HOURS = float(os.environ.get("RETRAIN_INTERVAL_HOURS", "168"))
 # Retraining uses the newest labelled headlines only (plus the seed, see Tagger.training_rows): ~5,500
 # arrive a day, and all of them would outgrow the container's memory. 100,000 (~2-3 weeks) take
 # ~150 MB while it retrains, ~45 s on 8 CPUs. A larger window wasn't shown to help (a small model on
@@ -268,11 +270,17 @@ class Tagger(StoryGrouping):
                            current.version, current_score, candidate.version, new_score)
 
     def prune(self, now: float) -> int:
-        """Drops the headlines first seen more than RETENTION_DAYS ago, but the seed's. Returns how many."""
+        """
+        Drops the headlines first seen more than RETENTION_DAYS ago, but the seed's, and the story changes logged
+        before then (the archive applies them within minutes), but the last, whose id mustn't be given again.
+        Returns how many headlines.
+        """
         seed = sorted(self.seed_titles)
         marks = ",".join("?" * len(seed))
         deleted = self.db.execute(f"DELETE FROM headlines WHERE first_seen < ? AND title NOT IN ({marks})",
                                   [now - RETENTION_DAYS * 86400, *seed]).rowcount
+        self.db.execute("DELETE FROM story_moves WHERE moved < ? AND id < (SELECT MAX(id) FROM story_moves)",
+                        (now - RETENTION_DAYS * 86400,))
         self.db.commit()
         return deleted
 
@@ -337,14 +345,19 @@ async def retrain_periodically(tagger: Tagger) -> None:
     while True:
         await asyncio.sleep(max(0.0, retrain_due(tagger) - time.time()))
         tagger.model_path.with_name("last_retrain").touch()  # Also after a rejected or failed attempt: wait a full interval
-        try:  # Daily too, and before training: it reads the newest headlines only
-            logger.info("Dropped %d headlines older than %g days", await on_worker(tagger.prune, time.time()), RETENTION_DAYS)
-        except Exception:
-            logger.exception("Old headlines not dropped")
         try:
             await asyncio.to_thread(tagger.retrain)
         except Exception:
             logger.exception("Retraining failed, keeping the current classifier")
+
+
+async def prune_daily(tagger: Tagger) -> None:
+    while True:
+        try:
+            logger.info("Dropped %d headlines older than %g days", await on_worker(tagger.prune, time.time()), RETENTION_DAYS)
+        except Exception:
+            logger.exception("Old headlines not dropped")
+        await asyncio.sleep(86400)
 
 
 @asynccontextmanager
@@ -364,9 +377,10 @@ async def lifespan(app: FastAPI):
 
     app.state.tagger = await on_worker(setup)  # The SQLite connection belongs to the worker thread
     logger.info("Tagger ready in %.0fs: %s", time.monotonic() - started, await on_worker(app.state.tagger.stats))
-    retraining = asyncio.create_task(retrain_periodically(app.state.tagger))
+    upkeep = [asyncio.create_task(retrain_periodically(app.state.tagger)), asyncio.create_task(prune_daily(app.state.tagger))]
     yield
-    retraining.cancel()
+    for task in upkeep:
+        task.cancel()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)

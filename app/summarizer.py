@@ -68,13 +68,14 @@ import structlog
 
 from catalog import get_catalog
 from config import settings
-from keys import article_text_key, snapshot_key, subject_key, summary_key, topic_check_key, topic_checks_pending_key
+from keys import article_text_key, published_key, snapshot_key, subject_key, summary_key, topic_check_key, topic_checks_pending_key
 from logging_config import configure_logging
 from services.redis_client import create_redis_client
 from services.google import is_google_link
 from services.safe_fetch import public_client
 from services.summaries.llm import LLMUnavailable, check_llm, same_story, subject, summarize, topic_check
 from services.summaries.reading import ArticleUnusable, fetch_text
+from services.titles import clean_title
 from site_config import get_site
 
 logger = structlog.get_logger(__name__)
@@ -92,6 +93,23 @@ LLM_FAILURES_MAX = 3
 _llm_failures: Tally = Tally()  # By link
 
 
+_read: dict = {}  # The tabs as last read: {"published": published_key() then, "views": {view: its headlines}}
+
+
+async def tabs(redis_client: aioredis.Redis, views: List[str]) -> List[List[dict]]:
+    """
+    These views' headlines, as published. All of them (~2 MB) are read again only once the refresher has published:
+    read at every pass, they were most of what Redis sent (~480 MB an hour, Dec 2026).
+    """
+    published = await redis_client.get(published_key())  # Before them: a newer snapshot is only read again
+    if published is None or _read.get("published") != published:
+        catalog = get_catalog()
+        every = catalog.view_ids + catalog.topic_view_ids
+        found = await redis_client.mget([snapshot_key(view) for view in every])
+        _read.update(published=published, views={view: json.loads(raw)["data"] if raw else [] for view, raw in zip(every, found)})
+    return [_read["views"][view] for view in views]
+
+
 async def top_items(redis_client: aioredis.Redis) -> List[dict]:
     """
     The first SUMMARY_TOP_N items of every published view, main views first, by position; unique links.
@@ -100,8 +118,7 @@ async def top_items(redis_client: aioredis.Redis) -> List[dict]:
     """
     catalog = get_catalog()
     views = catalog.view_ids + catalog.topic_view_ids
-    snapshots = await redis_client.mget([snapshot_key(view) for view in views])
-    tops = [json.loads(raw)["data"][:settings.SUMMARY_TOP_N] if raw else [] for raw in snapshots]
+    tops = [items[:settings.SUMMARY_TOP_N] for items in await tabs(redis_client, views)]
     main, topics = tops[:len(catalog.view_ids)], tops[len(catalog.view_ids):]
     items = {}
     for group in (main, topics):
@@ -128,7 +145,7 @@ async def check_topics(client: httpx.AsyncClient, redis_client: aioredis.Redis) 
         return 0
     await check_llm(client)
     for p in todo:
-        title = p["title"].removesuffix(f" - {p['source']}") if p.get("source") else p["title"]
+        title = clean_title(p["title"], p.get("source") or "")
         yes = await topic_check(client, questions[p["topic"]], title)
         await redis_client.set(topic_check_key(p["topic"], p["title"]), json.dumps({"yes": yes}), ex=settings.SUMMARY_TTL_SECONDS)
     logger.info("Checked doubtful feed items", checked=len(todo))
@@ -140,12 +157,10 @@ async def name_subjects(client: httpx.AsyncClient, redis_client: aioredis.Redis)
     Names the subject of up to SUBJECT_BATCH topic tab headlines that have none yet, top positions
     first. Returns how many; raises LLMUnavailable (asked only when there is one to name).
     """
-    views = get_catalog().topic_view_ids
-    snapshots = await redis_client.mget([snapshot_key(view) for view in views])
-    tabs = [json.loads(raw)["data"] if raw else [] for raw in snapshots]
+    topic_tabs = await tabs(redis_client, get_catalog().topic_view_ids)
     items = {}
-    for rank in range(max((len(tab) for tab in tabs), default=0)):
-        for tab in tabs:
+    for rank in range(max((len(tab) for tab in topic_tabs), default=0)):
+        for tab in topic_tabs:
             if rank < len(tab):
                 items.setdefault(tab[rank]["link"], tab[rank])
     if not items:

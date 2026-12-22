@@ -31,7 +31,7 @@ services:
       - UVICORN_WORKERS=${UVICORN_WORKERS:-4}
       - DEFAULT_THEME
       - ENABLE_API_DOCS  # Interactive API docs at /docs
-      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
+      - REDIS_URL=redis://app:${APP_REDIS_PASSWORD?You must set APP_REDIS_PASSWORD in your .env file}@redis:6379  # Its own user (see redis)
       - LOG_LEVEL=INFO
       # The refresher's headline archive, which the search of older headlines reads
       - ARCHIVE_PATH=/archive/archive.db
@@ -97,7 +97,8 @@ services:
       resources:
         limits:
           cpus: '1'
-          memory: 512M
+          # ~450 MB, and the search index's build beside it (~230 MB at 467,000 headlines, growing with the archive)
+          memory: 1G
           pids: 256
     restart: unless-stopped
     depends_on:
@@ -151,14 +152,24 @@ services:
       - LANG=en-US
       - TZ=${BROWSER_TIMEZONE:-UTC}
     networks: [browser]
+    # Each page's fresh browser profile and downloads: in memory (counted in the limit), as on disk they were
+    # ~36 GB of SSD writes a day (Dec 2026)
+    tmpfs:
+      - /tmp:size=768m,mode=1777
     shm_size: 256m  # Chromium's shared memory; Docker's default 64 MB crashes tabs
     deploy:
       resources:
         limits:
           cpus: '1.5'
-          # Heavy news pages take Chromium to ~1.4 GB; at 1G they stalled, timed out or crashed tabs
-          memory: 2G
+          # Heavy news pages take Chromium to ~1.4 GB; at 1G they stalled, timed out or crashed tabs. And /tmp
+          memory: 2560M
           pids: 1024  # Processes and threads: a heavy page takes Chromium to ~400, and at the limit it can't even quit
+    # Also clears what Chromium leaves in /tmp (100,000 files in a month), which would fill it; a page takes a minute
+    # at most. The display's files (.X*) stay: they are as old as the container
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp -mindepth 1 -mmin +15 ! -name '.X*' ! -path '/tmp/.X11-unix/*' -delete 2>/dev/null; curl -fsS -m 20 http://127.0.0.1:8191/health"]
+      interval: 5m
+      timeout: 30s
     restart: unless-stopped
 
   # A second headless browser (Byparr, a modified Firefox; same API as FlareSolverr),
@@ -246,6 +257,10 @@ services:
     build: ./tagger
     devices:
       - /dev/accel:/dev/accel
+    environment:
+      # Its matrix library's threads. One a CPU of the host (22) made each grouping take twice as long as 2, and 6
+      # times the CPU, as they waited for each other; retraining is as fast with 2 as with 8 (Dec 2026)
+      - OPENBLAS_NUM_THREADS=2
     group_add:
       # The host group that owns /dev/accel/accel0 (`getent group render`); a number, as
       # the container doesn't know the host's group names
@@ -280,6 +295,7 @@ services:
     build: ./heatmap
     environment:
       - REDIS_URL=redis://heatmap:${HEATMAP_REDIS_PASSWORD?You must set HEATMAP_REDIS_PASSWORD in your .env file}@redis:6379
+      - OPENBLAS_NUM_THREADS=1  # It has one CPU: with a thread for each of the host's, they only wait for each other
     networks: [heatmap]  # Redis only: no internet, and no other service
     volumes:
       - heatmap_data:/data  # Headlines, stories and red dots (SQLite), 30 days; rebuilt with backfill.py
@@ -361,7 +377,10 @@ services:
     # Must start with redis-server: only then does the image's entrypoint switch to the redis user
     command: ["redis-server", "/usr/local/etc/redis/redis.conf", "--requirepass", "${REDIS_PASSWORD}",
               # The heatmap worker's own user: it can only read its stream
-              "--user", "heatmap", "on", ">${HEATMAP_REDIS_PASSWORD}", "~heatmap:items", "+xread", "+xinfo|stream", "+client|setinfo"]
+              "--user", "heatmap", "on", ">${HEATMAP_REDIS_PASSWORD}", "~heatmap:items", "+xread", "+xinfo|stream", "+client|setinfo",
+              # The app's, which visitors reach: it reads the snapshots and icons, counts requests and asks for a refresh
+              "--user", "app", "on", ">${APP_REDIS_PASSWORD}", "%R~headlines:*", "%R~icon:*", "%W~headlines:refresh_requested", "~LIMITS:*",
+              "+get", "+mget", "+ping", "+lpush", "+evalsha", "+script|load", "+incrby", "+expire", "+client|setinfo"]
     networks: [backend, heatmap]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]

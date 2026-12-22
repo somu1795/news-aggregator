@@ -55,7 +55,7 @@ async def tag(
     body = response.json()
     minimum = {topic.id: topic.min_feed_score for topic in catalog.topics if topic.min_feed_score is not None}
     scores = body.get("scores") or [None] * len(payload)  # A tagger from before scores: every item stays
-    doubtful = [(item, score) for item, score in zip(payload, scores)
+    doubtful = [(item, score) for item, score in zip(payload, scores, strict=True)
                 if item["label"] in minimum and score is not None and score < minimum[item["label"]]]
     verdicts = await redis_client.mget([topic_check_key(i["label"], i["title"]) for i, _ in doubtful]) if doubtful else []
     rescued = {i["title"] for (i, _), v in zip(doubtful, verdicts) if v and json.loads(v)["yes"]}
@@ -63,7 +63,7 @@ async def tag(
     await redis_client.set(topic_checks_pending_key(), json.dumps(
         [{"topic": i["label"], "title": i["title"], "source": i["source"]} for (i, _), v in zip(doubtful, verdicts) if v is None]))
     tags_by_title = {}
-    for item, tags in zip(payload, body["tags"]):
+    for item, tags in zip(payload, body["tags"], strict=True):
         label = None if item["title"] in misfiled else item["label"]
         tags_by_title[item["title"]] = set(tags) | ({label} if label not in (None, OTHER_LABEL) else set())
     logger.info("Tagged headlines", count=len(payload), model=body["model"], misfiled=len(misfiled), rescued=len(rescued))

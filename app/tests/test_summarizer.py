@@ -847,3 +847,19 @@ async def test_the_log_counts_the_summaries_pairs_apart(monkeypatch, mock_redis)
             await summarizer.judge_stories(client, mock_redis)
     [judged] = [log for log in logs if log["event"] == "Judged story pairs"]
     assert judged["same"] == 2 and judged["summary_pairs_same"] == 1 and "summary_pairs_different" not in judged
+
+
+async def test_the_tabs_are_read_again_only_once_published(mock_redis):
+    from keys import published_key
+    def tab(title):
+        return json.dumps({"data": [{"title": title, "link": f"https://pub.example/{title}", "source": "Pub"}]})
+    await mock_redis.set(snapshot_key("all"), tab("one"))
+    await mock_redis.set(published_key(), "1.0")
+    assert [i["title"] for i in await summarizer.top_items(mock_redis)] == ["one"]
+    await mock_redis.set(snapshot_key("all"), tab("two"))
+    assert [i["title"] for i in await summarizer.top_items(mock_redis)] == ["one"]
+    await mock_redis.set(published_key(), "2.0")
+    assert [i["title"] for i in await summarizer.top_items(mock_redis)] == ["two"]
+    await mock_redis.delete(published_key())  # A refresher from before it: always read
+    await mock_redis.set(snapshot_key("all"), tab("three"))
+    assert [i["title"] for i in await summarizer.top_items(mock_redis)] == ["three"]

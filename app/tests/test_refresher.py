@@ -519,3 +519,20 @@ async def test_extras_are_spread_over_a_tab_s_first_headlines(mock_redis, poller
         assert not any(a and b for a, b in zip(extra, extra[1:]))
         assert sum(extra) == settings.TOP_MAX_EXTRAS
 
+
+async def test_the_search_index_is_built_in_a_process_of_its_own(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "ARCHIVE_PATH", str(tmp_path / "archive.db"))
+    archive.archive({"all": [{"title": "Bridge plan approved", "link": "https://pub.example/1", "source": "Pub", "published": 1.0}]}, 1000.0)
+    monkeypatch.setattr(archive_index, "write", lambda: pytest.fail("built inside the refresher"))
+    assert (await archive_index.write_apart())["headlines"] == 1
+    monkeypatch.setattr(settings, "ARCHIVE_PATH", str(tmp_path / "missing.db"))
+    with pytest.raises(RuntimeError, match="unable to open"):
+        await archive_index.write_apart()
+
+
+async def test_publishing_says_so_after_the_snapshots(mock_redis):
+    from keys import published_key
+    await refresher.publish(mock_redis, {"asia": []}, 1000.0)
+    first = await mock_redis.get(published_key())
+    await refresher.publish(mock_redis, {"asia": []}, 1000.0)
+    assert float(first) < float(await mock_redis.get(published_key()))

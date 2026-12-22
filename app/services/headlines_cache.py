@@ -18,6 +18,7 @@ import gzip
 import json
 import time
 from compression import zstd
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Set
 
@@ -41,6 +42,10 @@ _ENCODERS: Dict[str, Callable[[bytes], bytes]] = {
     "zstd": lambda body: zstd.compress(body, level=19),
     "gzip": lambda body: gzip.compress(body, compresslevel=9, mtime=0),
 }
+
+# One at a time: a refresh brings every view at once, and compressing them on the event loop's ~26 threads
+# left each worker ~100 MB bigger for good (Dec 2026)
+_compressor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="compress")
 
 
 @dataclass(frozen=True)
@@ -104,12 +109,12 @@ class HeadlinesCache:
         self._views: Dict[str, _ViewState] = {view: _ViewState() for view in views}
         self._search_index: Optional[Snapshot] = None
         self._search_sources: List[Optional[Snapshot]] = []  # The view snapshots it was built from
-        self._compressing: Set[asyncio.Task] = set()  # Held here: the loop itself doesn't keep a running task
+        self._compressing: Set[asyncio.Future] = set()
 
     def _new_snapshot(self, body: str, fetched_at: float, expires_at: float) -> Snapshot:
         """The snapshot, served as it is from now and compressed in the background."""
         snapshot = Snapshot(body, fetched_at, expires_at)
-        task = asyncio.create_task(asyncio.to_thread(_compress, snapshot))
+        task = asyncio.get_running_loop().run_in_executor(_compressor, _compress, snapshot)
         self._compressing.add(task)
         task.add_done_callback(self._compressing.discard)
         return snapshot

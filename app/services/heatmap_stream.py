@@ -52,7 +52,7 @@ async def _send(http_client: httpx.AsyncClient, redis_client: aioredis.Redis, re
                                           json={"items": [{"title": title, "source": source} for title, source, _, _ in chunk]})
         response.raise_for_status()
         pipe = redis_client.pipeline(transaction=False)
-        for (title, source, item, label), vector in zip(chunk, response.json()["vectors"]):
+        for (title, source, item, label), vector in zip(chunk, response.json()["vectors"], strict=True):
             published = item.get("published")
             pipe.xadd(
                 STREAM,

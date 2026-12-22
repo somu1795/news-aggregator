@@ -11,9 +11,10 @@ import respx
 
 from config import GoogleRoute, Settings, settings
 from services import google, links
-from services.feeds import poller as poller_module
+from services.feeds import host_limits, poller as poller_module
 from services.feeds import status
-from services.feeds.poller import FeedPoller, HostLimits
+from services.feeds.host_limits import HostLimits
+from services.feeds.poller import FeedPoller
 from structlog.testing import capture_logs
 
 FEED = "https://outlet.example/rss"
@@ -28,7 +29,9 @@ def rss(*titles):
 def advance(monkeypatch, seconds):
     """Moves the poller's clock forward (its own: the event loop's keeps running)."""
     now = poller_module.time.monotonic() + seconds
-    monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=lambda: now, time=time.time))
+    clock_now = SimpleNamespace(monotonic=lambda: now, time=time.time)
+    monkeypatch.setattr(poller_module, "time", clock_now)
+    monkeypatch.setattr(host_limits, "time", clock_now)
 
 
 @respx.mock
@@ -563,7 +566,9 @@ async def test_a_restart_mid_batch_asks_only_the_slices_still_to_come(mock_redis
     catalog = SimpleNamespace(topic_feeds=google)
     route = respx.get(url__startswith="https://news.google.com/").mock(return_value=httpx.Response(200, content=rss("g")))
     clock = {"monotonic": time.monotonic(), "time": time.time()}
-    monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=lambda: clock["monotonic"], time=lambda: clock["time"]))
+    clock_now = SimpleNamespace(monotonic=lambda: clock["monotonic"], time=lambda: clock["time"])
+    monkeypatch.setattr(poller_module, "time", clock_now)
+    monkeypatch.setattr(host_limits, "time", clock_now)
     async with httpx.AsyncClient() as client:
         before = FeedPoller(mock_redis)
         for _ in range(2):
@@ -672,7 +677,9 @@ DAY = 86400
 def later(monkeypatch, seconds):
     """Moves both of the poller's clocks forward: its schedule's and the wall clock its health uses."""
     mono, wall = poller_module.time.monotonic() + seconds, poller_module.time.time() + seconds
-    monkeypatch.setattr(poller_module, "time", SimpleNamespace(monotonic=lambda: mono, time=lambda: wall))
+    clock_now = SimpleNamespace(monotonic=lambda: mono, time=lambda: wall)
+    monkeypatch.setattr(poller_module, "time", clock_now)
+    monkeypatch.setattr(host_limits, "time", clock_now)
 
 
 async def cycle(poller, client):
@@ -793,3 +800,27 @@ async def test_the_review_command_connects_as_the_services_do(mock_redis, monkey
     monkeypatch.setattr(status, "get_catalog", lambda: SimpleNamespace(feeds=[]))
     await status.main()
     assert capsys.readouterr().out == "Every feed is working.\n"
+
+
+@respx.mock
+async def test_an_oversized_feed_is_dropped_without_reading_it_all(poller, monkeypatch):
+    monkeypatch.setattr(poller_module, "MAX_FEED_BYTES", 100_000)
+    sent = []
+
+    async def endless():
+        for _ in range(1000):
+            sent.append(1)
+            yield b"x" * 10_000
+    route = respx.get("https://huge.example/rss").mock(return_value=httpx.Response(200, stream=Endless(endless)))
+    async with httpx.AsyncClient() as client:
+        assert await poller.fetch(client, "Huge", "https://huge.example/rss") == []
+    assert route.call_count == 1 and len(sent) < 20  # Not retried, and cut off
+    assert "larger than" in poller.feeds["https://huge.example/rss"].error
+
+
+class Endless(httpx.AsyncByteStream):
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    def __aiter__(self):
+        return self.chunks()

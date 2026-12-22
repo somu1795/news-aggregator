@@ -13,6 +13,7 @@ import structlog
 
 from catalog import NewsSource
 from config import settings
+from services.titles import clean_title
 
 logger = structlog.get_logger(__name__)
 
@@ -32,11 +33,7 @@ def publisher_key(headline: Dict) -> str:
 
 def title_key(headline: Dict) -> str:
     """Normalized title for de-duplication; ignores Google's " - Publisher" suffix, case and punctuation."""
-    title = headline["title"]
-    suffix = f" - {headline['source']}"
-    if title.endswith(suffix):
-        title = title[: -len(suffix)]
-    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+    return re.sub(r"[^a-z0-9]+", " ", clean_title(headline["title"], headline["source"]).lower()).strip()
 
 
 def build_limit() -> int:

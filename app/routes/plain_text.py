@@ -25,8 +25,8 @@ from config import settings
 from deps import limiter
 from routes.frontend import _site_url
 from routes.headlines import cache_headers
-from services.archive import clean_title
 from services.headlines_cache import Snapshot
+from services.titles import clean_title
 from site_config import get_site
 
 router = APIRouter()
@@ -35,7 +35,7 @@ WIDTH = 80
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # C0 but tab and newline, DEL, C1
 _SPACES = re.compile(r"\s+")
 
-_texts: Dict[str, Tuple[Snapshot, str]] = {}  # By view: the text of its current snapshot
+_texts: Dict[Tuple[str, str], Tuple[Snapshot, str]] = {}  # By view and the site's address (it's in the text): the text of its current snapshot
 
 
 def _plain(value: Optional[str]) -> str:
@@ -90,10 +90,11 @@ async def _serve(request: Request, view: str, topic: Optional[str]) -> PlainText
     if snapshot is None:
         return PlainTextResponse("Headlines are not available yet, please try again shortly.\n", status_code=503,
                                  headers={"Retry-After": "10"})
-    done = _texts.get(key)
+    site_url = _site_url(request)
+    done = _texts.get((key, site_url))
     if done is None or done[0] is not snapshot:
-        done = (snapshot, render(view, topic, json.loads(snapshot.body), get_site().name, _site_url(request)))
-        _texts[key] = done
+        done = (snapshot, render(view, topic, json.loads(snapshot.body), get_site().name, site_url))
+        _texts[key, site_url] = done
     return PlainTextResponse(done[1], headers=cache_headers(snapshot))
 
 

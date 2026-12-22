@@ -2,6 +2,7 @@
 Shared FastAPI dependencies for the News Aggregator API.
 """
 
+import ipaddress
 import secrets
 
 import structlog
@@ -24,9 +25,15 @@ def get_real_ip(request: Request) -> str:
 
     Caddy always overwrites X-Real-IP with the client IP it resolved from its
     trusted_proxies list, so the header can't be spoofed by clients. The app
-    port is only reachable from inside the Docker network.
+    port is only reachable from inside the Docker network. An IPv6 client is
+    counted by its /64: a connection is given at least that many addresses.
     """
-    return request.headers.get("x-real-ip") or get_remote_address(request)
+    client = request.headers.get("x-real-ip") or get_remote_address(request)
+    try:
+        address = ipaddress.ip_address(client)
+    except ValueError:
+        return client
+    return str(ipaddress.ip_network((address, 64), strict=False)) if address.version == 6 and not address.ipv4_mapped else client
 
 
 limiter = Limiter(

@@ -80,6 +80,7 @@ app = FastAPI(
     description="Production-ready news aggregation service",
     docs_url="/docs" if settings.ENABLE_API_DOCS else None,
     redoc_url=None,
+    openapi_url="/openapi.json" if settings.ENABLE_API_DOCS else None,
     version=settings.APP_VERSION,
     lifespan=lifespan,
 )

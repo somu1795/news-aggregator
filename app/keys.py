@@ -12,6 +12,11 @@ def snapshot_key(view: str) -> str:
     return f"{settings.HEADLINES_KEY}:{view}"
 
 
+def published_key() -> str:
+    """Redis key holding when snapshots were last published (Unix time): the summarizer reads them again only when it changes."""
+    return "snapshots-published"
+
+
 def topic_check_key(topic: str, title: str) -> str:
     """Redis key holding the summarizer's LLM's verdict on a flagged feed item: about its feed's topic or not."""
     return f"topic-check:{topic}:" + hashlib.sha256(title.encode()).hexdigest()[:32]

@@ -103,13 +103,13 @@ async def _draw(candidates: List[bytes]) -> Tuple[int, Optional[bytes]]:
     """
     (size, pixel-art SVG) of the best of the candidate pictures, drawn by a separate process;
     (0, None) if none could be. If that process crashes, hangs or runs out of memory, only
-    this icon is lost.
+    this icon is lost. It gets none of the refresher's environment (Redis's password).
     """
     if not candidates:
         return 0, None
     async with _DRAWING:
         process = await asyncio.create_subprocess_exec(
-            *DRAW_COMMAND, cwd=APP_DIR, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            *DRAW_COMMAND, cwd=APP_DIR, env={}, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL)
         try:
             out, _ = await asyncio.wait_for(process.communicate(_frame(candidates)), DRAW_TIMEOUT)

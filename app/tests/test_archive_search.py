@@ -256,3 +256,20 @@ def test_a_failed_write_leaves_the_previous_index_and_no_temporary_file(archived
         archive_index.write()
     assert open(archive_index.index_path(), "rb").read() == before
     assert not os.path.exists(archive_index.index_path() + ".tmp")
+
+
+def test_the_index_holds_every_word_prefix_and_story(archived):
+    archived(("Bridge plan approved", "On the river.", 10.0, 7), ("Bridges close", None, 30.0, 7), ("Council meets", "A bridge.", 20.0, None))
+    archive_index.write()
+    index = archive_index.Index(archive_index.index_path())
+    assert index.prefix("bri") == (BitMap([1, 2, 3]), BitMap([1, 2])) == index.prefix("brid")
+    assert index.word("bridge") == (BitMap([1, 3]), BitMap([1]))
+    assert index.members(7) == [2, 1] and index.story_of(1) == 7 and index.story_of(3) == 0  # A story's newest first
+    assert index.members(8) == [] and index.headlines == 3
+
+
+def test_an_empty_archive_has_an_index_too(archived):
+    archived()
+    archive_index.write()
+    index = archive_index.Index(archive_index.index_path())
+    assert index.headlines == 0 and index.words == [] and index.members(1) == []

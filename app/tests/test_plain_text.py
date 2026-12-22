@@ -94,3 +94,10 @@ async def test_a_snapshot_is_written_as_text_once_whatever_the_requests(client, 
     await publish(mock_redis, ALL_VIEW, [{"title": "y", "link": "https://y.example/"}])
     monkeypatch.setattr(settings, "LOCAL_CACHE_SECONDS", 0)  # The worker picks up the new snapshot at once
     assert " 1  y" in client.get("/all.txt").text and len(rendered) == 2
+
+
+async def test_each_address_of_the_site_gets_its_own_in_the_text(client, monkeypatch, mock_redis):
+    await publish(mock_redis, ALL_VIEW, [])
+    assert "https://testserver/" in client.get("/all.txt").text
+    monkeypatch.setattr(plain_text, "_site_url", lambda request: "https://lan.example/")
+    assert "https://lan.example/" in client.get("/all.txt").text and "testserver" not in client.get("/all.txt").text

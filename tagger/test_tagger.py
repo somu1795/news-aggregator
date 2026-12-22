@@ -409,6 +409,15 @@ def test_headlines_past_the_retention_are_dropped_but_the_seed_stays(tagger, mon
     assert sum(t.startswith("team wins cup final match") for t in titles) == 10  # The seed is always kept
 
 
+def test_old_story_changes_are_dropped_but_the_last(tagger, monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(tagger_module, "RETENTION_DAYS", 30)
+    tagger.db.executemany("INSERT INTO story_moves (old, new, moved) VALUES (?, ?, ?)",
+                          [(1, 2, now - 40 * 86400), (3, 4, now - 86400), (5, 6, now - 40 * 86400)])
+    tagger.prune(now)
+    assert [move["old"] for move in tagger.story_moves(0, 10)] == [3, 5]  # The last keeps its id from being given again
+
+
 def test_the_database_caps_its_write_ahead_log(tmp_path):
     from store import connect
     db = connect(tmp_path / "t.db")

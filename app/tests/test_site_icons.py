@@ -167,3 +167,11 @@ async def test_a_picture_that_breaks_the_drawing_process_costs_only_its_icon(mon
 async def test_the_drawing_process_redraws_the_largest_usable_picture():
     size, svg = await site_icons._draw([picture(32), picture(3000, mode="RGB"), b"junk", picture(180)])
     assert size == 180 and svg.startswith(b"<svg") and b"#c81e1e" in svg  # 3000 px is over the limit: skipped
+
+
+async def test_the_drawing_process_gets_no_secrets(monkeypatch):
+    monkeypatch.setenv("REDIS_URL", "redis://:secret@redis")
+    show = "import os, sys; sys.stdin.buffer.read(); print(1); print('<svg' + repr(sorted(os.environ)))"
+    monkeypatch.setattr(site_icons, "DRAW_COMMAND", [sys.executable, "-c", show])
+    size, svg = await site_icons._draw([b"x"])
+    assert size == 1 and b"REDIS_URL" not in svg

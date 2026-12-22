@@ -41,7 +41,7 @@ import structlog
 from config import GoogleRoute, settings
 from keys import GOOGLE_COOKIES_KEY
 from services.chrome_transport import CHROME
-from services.feeds.poller import HostLimits
+from services.feeds.host_limits import HostLimits
 
 logger = structlog.get_logger(__name__)
 

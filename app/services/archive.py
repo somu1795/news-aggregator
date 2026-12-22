@@ -17,6 +17,7 @@ from contextlib import closing
 from typing import Dict, List, Optional, Tuple
 
 from config import settings
+from services.titles import clean_title
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
@@ -102,12 +103,6 @@ def connect(path: str) -> sqlite3.Connection:
         with db:
             db.execute("INSERT INTO items_search (items_search) VALUES ('rebuild')")
     return db
-
-
-def clean_title(title: str, source: str) -> str:
-    """The title without the " - Publisher" Google News appends (the page drops it too), so it isn't a second title."""
-    suffix = f" - {source}"
-    return title[:-len(suffix)] if source and len(title) > len(suffix) and title.endswith(suffix) else title
 
 
 def archive(views: Dict[str, List[Dict]], seen: float, unlisted: List[Dict] = ()) -> None:

@@ -39,6 +39,7 @@ logger = structlog.get_logger(__name__)
 
 RESOLVED_URL_PREFIX = "resolved_url:"
 RESOLVED_URL_TTL = 86400  # 24 hours
+_BATCH_URL = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
 
 
 def _worth_retrying(error: Exception) -> bool:
@@ -63,6 +64,21 @@ def _parse_batch_execute_response(response_text: str) -> Optional[str]:
             snippet=response_text[:200],
         )
         return None
+
+
+async def _ask_for_link(client: httpx.AsyncClient, route: google.Route, page_url: str, **body) -> Optional[str]:
+    """
+    Google's answer to an article page's own request for the publisher's link, sent from where the page was
+    opened (`route`); None if Google is paused or refuses. `body`: httpx's data or content.
+    """
+    if not await google.gate.turn("link", route):
+        return None
+    response = await client.post(_BATCH_URL, headers=google.batch_headers(page_url), timeout=settings.REQUEST_TIMEOUT,
+                                 extensions=route.extensions, **body)
+    if google.gate.answer(response):
+        return None
+    response.raise_for_status()
+    return response.text
 
 
 async def resolve_redirect(
@@ -120,19 +136,12 @@ async def resolve_redirect(
             payload = {
                 "f.req": json.dumps([[["Fbv4je", json.dumps(obj[:-6] + obj[-2:]), "null", "generic"]]])
             }
-            batch_url = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
-            if not await google.gate.turn("link", route):  # From where the page was opened
+            answer = await _ask_for_link(client, route, final_url, data=payload)
+            if answer is None:
                 break
-            response = await client.post(
-                batch_url, headers=google.batch_headers(final_url), data=payload, timeout=settings.REQUEST_TIMEOUT,
-                extensions=route.extensions,
-            )
-            if google.gate.answer(response):
-                break
-            response.raise_for_status()
 
             # 5. Extract final URL
-            article_url = _parse_batch_execute_response(response.text)
+            article_url = _parse_batch_execute_response(answer)
             if article_url:
                 logger.debug("Resolved via batchexecute", original=url, resolved=article_url)
                 resolved_url = article_url
@@ -164,7 +173,6 @@ async def resolve_redirect(
 
 
 _ARTICLE_ID = re.compile(r"news\.google\.com/(?:rss/)?articles/([^/?#]+)")
-_BATCH_URL = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
 
 
 async def decode_with_signature(client: httpx.AsyncClient, url: str) -> Optional[str]:
@@ -197,22 +205,13 @@ async def decode_with_signature(client: httpx.AsyncClient, url: str) -> Optional
         '["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
         f'"X","X",1,[1,1,1],1,1,null,0,0,null,0],"{article_id}",{timestamp},"{signature}"]'
     )
-    if not await google.gate.turn("link", route):  # From where the page was opened
+    answer = await _ask_for_link(client, route, str(page.url), content=f"f.req={quote(json.dumps([[['Fbv4je', inner]]]))}")
+    if answer is None:
         return None
-    response = await client.post(
-        _BATCH_URL,
-        headers=google.batch_headers(str(page.url)),
-        content=f"f.req={quote(json.dumps([[['Fbv4je', inner]]]))}",
-        timeout=settings.REQUEST_TIMEOUT,
-        extensions=route.extensions,
-    )
-    if google.gate.answer(response):
-        return None
-    response.raise_for_status()
 
     try:
         # Body is ")]}'\n\n<json>"; the first entry's third element is a JSON string ["garturlres", "<url>", ...]
-        decoded = json.loads(json.loads(response.text.split("\n\n")[1])[0][2])[1]
+        decoded = json.loads(json.loads(answer.split("\n\n")[1])[0][2])[1]
     except (IndexError, KeyError, TypeError, ValueError):
         return None
     if isinstance(decoded, str) and decoded.startswith("http") and not google.is_google_link(decoded):
