@@ -127,9 +127,9 @@ What the site is about is in the `config/` folder: `site.yaml` (name, descriptio
 
 For what needs reviewing and when (pinned versions, feeds, lists), see [MAINTENANCE.md](MAINTENANCE.md).
 
-`scripts/backup.sh` runs daily at 03:30 UTC from the `pi` user's crontab and writes to both media disks (`/mnt/media/app_bkp/news_aggregator` and `/mnt/mediatoshiba/app_bkp/news_aggregator`; its log is `backup.log` in the first). Each run saves a dated, compressed archive with a checksum:
+`scripts/backup.sh` runs daily at 03:30 UTC from the `pi` user's crontab and writes to `/mnt/media/app_bkp/news_aggregator` (its log, `backup.log`, is there too). Each run saves a dated, compressed archive with a checksum:
 
-- the **project folder** as it is: code, `.git` (including commits not pushed yet), `.env` (secrets: keep the backup disks private), and untracked notes;
+- the **project folder** as it is: code, `.git` (including commits not pushed yet), `.env` (secrets: keep the backup disk private), and untracked notes;
 - **Redis's** snapshot (`dump.rdb`: published views, summaries, resolved links, site icons, which sites need the browser);
 - the **headline archive** (every published headline, link, summary and story, and each view's order hourly; copied with SQLite's online backup, before the tagger's: the archive records how far it has followed the tagger's story changes). It grows by a few MB a day, and so does each archive;
 - the **tagger's** database (every stored headline, its labels, embeddings and story; the same way) and classifier.

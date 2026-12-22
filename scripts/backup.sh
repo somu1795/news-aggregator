@@ -18,7 +18,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DESTS=("$@")
-[ ${#DESTS[@]} -gt 0 ] || DESTS=(/mnt/media/app_bkp/news_aggregator /mnt/mediatoshiba/app_bkp/news_aggregator)
+[ ${#DESTS[@]} -gt 0 ] || DESTS=(/mnt/media/app_bkp/news_aggregator)
 KEEP="${KEEP:-8}"
 STAGING_ROOT="${STAGING_ROOT:-${DESTS[0]}/.staging}"  # On the backup disk: /tmp can be RAM
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
