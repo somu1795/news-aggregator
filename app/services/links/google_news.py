@@ -73,19 +73,60 @@ def _parse_batch_execute_response(response_text: str) -> Optional[str]:
         return None
 
 
-async def _ask_for_link(client: httpx.AsyncClient, route: google.Route, page_url: str, **body) -> Optional[str]:
+async def _open_page(client: httpx.AsyncClient, url: str) -> Optional[httpx.Response]:
+    """What a Google News address leads to: Google's article page, or the publisher's. None if Google is paused or refuses."""
+    route = await google.gate.turn("link")
+    if not route:
+        return None
+    page = await client.get(url, headers=google.PAGE_HEADERS, follow_redirects=True, timeout=settings.REQUEST_TIMEOUT,
+                            extensions=route.extensions)
+    if google.is_googles_page(page.url):  # Whatever the publisher answered (a 403 to bots), its URL is what's asked for
+        if google.gate.answer(page):
+            return None
+        page.raise_for_status()
+    return page
+
+
+async def _ask_for_link(client: httpx.AsyncClient, page: httpx.Response, **body) -> Optional[str]:
     """
-    Google's answer to an article page's own request for the publisher's link, sent from where the page was
-    opened (`route`); None if Google is paused or refuses. `body`: httpx's data or content.
+    Google's answer to an article page's own request for the publisher's link, sent through the connection the
+    page was opened with; None if Google is paused or refuses. `body`: httpx's data or content.
     """
+    route = page.request.extensions["route"]
     if not await google.gate.turn("link", route):
         return None
-    response = await client.post(_BATCH_URL, headers=google.batch_headers(page_url), timeout=settings.REQUEST_TIMEOUT,
+    response = await client.post(_BATCH_URL, headers=google.batch_headers(str(page.url)), timeout=settings.REQUEST_TIMEOUT,
                                  extensions=route.extensions, **body)
     if google.gate.answer(response):
         return None
     response.raise_for_status()
     return response.text
+
+
+async def _keep(redis_client: aioredis.Redis, url: str, link: str) -> None:
+    """Caches a publisher's link found."""
+    try:
+        await redis_client.set(f"{RESOLVED_URL_PREFIX}{url}", link, ex=RESOLVED_URL_TTL)
+    except Exception as e:
+        logger.debug("URL cache write failed (non-critical)", url=url, error=str(e))
+
+
+async def _ask_with_payload(client: httpx.AsyncClient, url: str, page: httpx.Response) -> Optional[str]:
+    """The publisher's link, asked for with the payload on the article's page (`c-wiz[data-p]`); None if it isn't found."""
+    element = BeautifulSoup(page.text, "html.parser").select_one("c-wiz[data-p]")
+    if not element:
+        logger.warning("Could not find c-wiz element, falling back", url=url, page=str(page.url))
+        return None
+    obj = json.loads(element.get("data-p").replace("%.@.", '[\"garturlreq\",'))
+    payload = {"f.req": json.dumps([[["Fbv4je", json.dumps(obj[:-6] + obj[-2:]), "null", "generic"]]])}
+    answer = await _ask_for_link(client, page, data=payload)
+    if answer is None:
+        return None
+    link = _parse_batch_execute_response(answer)
+    if not _is_publishers_link(link):
+        logger.warning("batchexecute parsing failed, falling back to original", url=url)
+        return None
+    return link
 
 
 async def resolve_redirect(
@@ -94,70 +135,33 @@ async def resolve_redirect(
     url: str,
 ) -> Tuple[str, Optional[httpx.Response]]:
     """
-    Resolves a Google News RSS URL. Checks a Redis URL cache first (24h TTL),
-    then attempts standard redirect following, then the batchexecute API.
-    Returns the publisher's URL, or `url` if it wasn't found, and Google's article page if it opened one.
+    Resolves a Google News RSS URL: from the Redis URL cache (24h TTL), else where it redirects to, else by the
+    batchexecute API. Returns the publisher's URL, or `url` if it wasn't found, and Google's article page if it
+    opened one.
     """
-    # 1. Check the URL cache
-    cache_key = f"{RESOLVED_URL_PREFIX}{url}"
     try:
-        cached = await redis_client.get(cache_key)
+        cached = await redis_client.get(f"{RESOLVED_URL_PREFIX}{url}")
         if cached:
             logger.debug("URL cache hit", url=url)
             return cached, None
     except Exception as e:
         logger.debug("URL cache lookup failed (non-critical)", url=url, error=str(e))
 
-    resolved_url = url  # Default fallback
     page = None
-
     for attempt in range(settings.FETCH_RETRIES):
-        route = await google.gate.turn("link")
-        if not route:
-            break
         try:
-            # 2. Initial GET, following redirects
-            initial_resp = await client.get(
-                url, headers=google.PAGE_HEADERS, follow_redirects=True, timeout=settings.REQUEST_TIMEOUT,
-                extensions=route.extensions,
-            )
-            final_url = str(initial_resp.url)
-            if not google.is_googles_page(initial_resp.url):  # Whatever the publisher answered (a 403 to bots), that's its URL
-                logger.debug("Resolved via standard redirect", original=url, resolved=final_url)
-                resolved_url = final_url
+            opened = await _open_page(client, url)
+            if opened is None:
                 break
-            if google.gate.answer(initial_resp):
-                break
-            initial_resp.raise_for_status()
-            page = initial_resp
-
-            # 3. Parse the HTML landing page for batchexecute data
-            soup = BeautifulSoup(initial_resp.text, "html.parser")
-            c_wiz_element = soup.select_one("c-wiz[data-p]")
-            if not c_wiz_element:
-                logger.warning("Could not find c-wiz element, falling back", url=url, page=final_url)
-                break
-
-            data_p = c_wiz_element.get("data-p")
-            obj = json.loads(data_p.replace("%.@.", '[\"garturlreq\",'))
-
-            # 4. POST to batchexecute
-            payload = {
-                "f.req": json.dumps([[["Fbv4je", json.dumps(obj[:-6] + obj[-2:]), "null", "generic"]]])
-            }
-            answer = await _ask_for_link(client, route, final_url, data=payload)
-            if answer is None:
-                break
-
-            # 5. Extract final URL
-            article_url = _parse_batch_execute_response(answer)
-            if _is_publishers_link(article_url):
-                logger.debug("Resolved via batchexecute", original=url, resolved=article_url)
-                resolved_url = article_url
+            if google.is_googles_page(opened.url):
+                page = opened
+                link = await _ask_with_payload(client, url, page)
             else:
-                logger.warning("batchexecute parsing failed, falling back to original", url=url)
-            break
-
+                link = str(opened.url)
+            if link and link != url:
+                logger.debug("Resolved by the custom resolver", original=url, resolved=link)
+                await _keep(redis_client, url, link)
+            return link or url, page
         except Exception as e:
             logger.warning(
                 "Redirect resolution attempt failed",
@@ -167,39 +171,13 @@ async def resolve_redirect(
                 break
             if attempt < settings.FETCH_RETRIES - 1:
                 await asyncio.sleep(settings.BACKOFF_BASE ** attempt)
-
-    # 6. Cache the resolved URL (only if it was found)
-    if resolved_url != url:
-        try:
-            await redis_client.set(cache_key, resolved_url, ex=RESOLVED_URL_TTL)
-        except Exception as e:
-            logger.debug("URL cache write failed (non-critical)", url=url, error=str(e))
-
-    return resolved_url, page
+    return url, page
 
 
 # --- The fallback, and the order of the two ---
 
 
 _ARTICLE_ID = re.compile(r"news\.google\.com/(?:rss/)?articles/([^/?#]+)")
-
-
-async def _open_article(client: httpx.AsyncClient, article_id: str) -> Optional[httpx.Response]:
-    """Google's page of an article; None if Google is paused or refuses."""
-    route = await google.gate.turn("link")
-    if not route:
-        return None
-    page = await client.get(
-        f"https://news.google.com/rss/articles/{article_id}",
-        headers=google.PAGE_HEADERS,
-        follow_redirects=True,
-        timeout=settings.REQUEST_TIMEOUT,
-        extensions=route.extensions,
-    )
-    if google.gate.answer(page):
-        return None
-    page.raise_for_status()
-    return page
 
 
 async def decode_with_signature(
@@ -214,7 +192,7 @@ async def decode_with_signature(
         return None
     article_id = match.group(1)
 
-    page = page or await _open_article(client, article_id)
+    page = page or await _open_page(client, f"https://news.google.com/rss/articles/{article_id}")
     if page is None:
         return None
     element = BeautifulSoup(page.text, "html.parser").select_one("c-wiz > div[jscontroller]")
@@ -227,8 +205,7 @@ async def decode_with_signature(
         '["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
         f'"X","X",1,[1,1,1],1,1,null,0,0,null,0],"{article_id}",{timestamp},"{signature}"]'
     )
-    route = page.request.extensions["route"]  # The connection that opened the page
-    answer = await _ask_for_link(client, route, str(page.url), content=f"f.req={quote(json.dumps([[['Fbv4je', inner]]]))}")
+    answer = await _ask_for_link(client, page, content=f"f.req={quote(json.dumps([[['Fbv4je', inner]]]))}")
     if answer is None:
         return None
 
@@ -268,8 +245,5 @@ async def _resolve_link(client: httpx.AsyncClient, redis_client: aioredis.Redis,
     # Debug, not info: if the custom resolver breaks, this fires for every link every
     # refresh. Its own warnings ("falling back") say that it broke.
     logger.debug("Resolved link via fallback", url=url, resolved=fallback)
-    try:
-        await redis_client.set(f"{RESOLVED_URL_PREFIX}{url}", fallback, ex=RESOLVED_URL_TTL)
-    except Exception as e:
-        logger.debug("URL cache write failed (non-critical)", url=url, error=str(e))
+    await _keep(redis_client, url, fallback)
     return fallback

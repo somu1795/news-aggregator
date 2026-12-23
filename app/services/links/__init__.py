@@ -3,7 +3,7 @@ Headline links: a feed's link can point at an aggregator (Google News) rather th
 Each refresh phase (main views, topic views) replaces every Google link whose publisher's link is
 known (apply_resolved) and leaves the others waiting for the resolver (run), which resolves them in
 the background, one at a time, the newest first, through Google's gate (services/google.py), resting
-GOOGLE_LINK_REST_SECONDS after each so the feeds go first.
+GOOGLE_LINK_REST_SECONDS after each (none now).
 A link left waiting is the publisher's from the next refresh after the resolver reaches it; until
 then it stays Google's, which still leads to the article.
 
