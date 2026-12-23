@@ -24,10 +24,10 @@ snapshot arrived (services/headlines_cache.py); Caddy leaves such a response as 
 """
 
 import asyncio
+import json
 import time
 from typing import Optional
 
-import orjson
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from catalog import ALL_VIEW, get_catalog, topic_view
@@ -87,7 +87,7 @@ async def search_archive(request: Request, q: str = Query(min_length=1, max_leng
     except archive_search.ArchiveUnavailable:
         raise HTTPException(status_code=503, detail="Older headlines can't be searched right now")
     return Response(
-        content=orjson.dumps(result),
+        content=json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode(),
         media_type="application/json",
         headers={"Cache-Control": f"public, max-age={ARCHIVE_SEARCH_SECONDS}",
                  "CDN-Cache-Control": f"public, max-age={ARCHIVE_SEARCH_SECONDS}"},
