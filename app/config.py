@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     # ...and at least this long after the last one to the same host: 58 Google News feeds sent within
     # seconds of each other drew 429s and a two-hour pause most nights
     FEED_HOST_GAP_SECONDS: float = 1.0
-    FEED_DOWN_SECONDS: int = 86400  # A feed with no usable answer this long is noted as not working (FeedPoller.check_health)
+    FEED_DOWN_SECONDS: int = 86400  # A feed with no usable answer this long is noted as not working (FeedState.note_health)
     FEED_STATE_TTL_SECONDS: int = 2 * 86400  # A feed's remembered state, for a restart; its headlines age out by then anyway
     # Everything sent to Google News, feeds and links, goes through one gate (services/google.py), at
     # one pace: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random

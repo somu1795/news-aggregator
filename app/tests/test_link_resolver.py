@@ -152,7 +152,7 @@ async def test_googles_pauses_stop_growing_at_their_cap(mock_redis, monkeypatch)
     Dec 17-23, 2026); held at 10 min, Google refuses more often but far more are decoded (1-11%, Dec 12-16).
     """
     from types import SimpleNamespace
-    from services.feeds import host_limits, poller as poller_module
+    from services.feeds import feed_state, host_limits, poller as poller_module
     respx.get(url__regex=r"https://news\.google\.com/rss/articles/.*").mock(return_value=httpx.Response(429))
     limits = google.gate.routes[0].limits
     pauses, now = [], poller_module.time.monotonic()
@@ -161,6 +161,7 @@ async def test_googles_pauses_stop_growing_at_their_cap(mock_redis, monkeypatch)
             clock_now = SimpleNamespace(monotonic=lambda: now, time=__import__("time").time)
             monkeypatch.setattr(poller_module, "time", clock_now)
             monkeypatch.setattr(host_limits, "time", clock_now)
+            monkeypatch.setattr(feed_state, "time", clock_now)
             await resolve_link(client, mock_redis, f"https://news.google.com/rss/articles/CBMi{n}")
             pauses.append(round(limits.backoff["news.google.com"].until - now))
             now = limits.backoff["news.google.com"].until + 1

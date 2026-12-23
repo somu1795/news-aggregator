@@ -11,7 +11,7 @@ import respx
 
 from config import GoogleRoute, Settings, settings
 from services import google, links
-from services.feeds import host_limits, poller as poller_module
+from services.feeds import feed_state, host_limits, poller as poller_module
 from services.feeds import status
 from services.feeds.host_limits import HostLimits
 from services.feeds.poller import FeedPoller
@@ -32,6 +32,7 @@ def advance(monkeypatch, seconds):
     clock_now = SimpleNamespace(monotonic=lambda: now, time=time.time)
     monkeypatch.setattr(poller_module, "time", clock_now)
     monkeypatch.setattr(host_limits, "time", clock_now)
+    monkeypatch.setattr(feed_state, "time", clock_now)
 
 
 @respx.mock
@@ -190,7 +191,7 @@ async def test_a_feed_refusing_the_browser_identity_is_asked_at_once_as_a_plain_
 
 @respx.mock
 async def test_a_feed_refusing_the_plain_client_goes_back_to_the_browser_identity(poller):
-    poller.feeds[FEED] = poller_module._FeedState(plain=True)
+    poller.feeds[FEED] = feed_state.FeedState(plain=True)
     route = respx.get(FEED).mock(side_effect=lambda request: httpx.Response(200, content=rss("a")) if as_browser(request)
                                  else httpx.Response(403))  # Balkan Insight, Colombia One
     async with httpx.AsyncClient() as client:
@@ -508,6 +509,8 @@ async def test_without_redis_pauses_are_only_remembered_in_memory(monkeypatch):
     class Down:
         def scan_iter(self, *args, **kwargs):
             raise poller_module.aioredis.RedisError("down")
+        async def get(self, *args, **kwargs):
+            raise poller_module.aioredis.RedisError("down")
         async def set(self, *args, **kwargs):
             raise poller_module.aioredis.RedisError("down")
     poller = FeedPoller(Down())
@@ -571,6 +574,7 @@ async def test_a_restart_mid_batch_asks_only_the_slices_still_to_come(mock_redis
     clock_now = SimpleNamespace(monotonic=lambda: clock["monotonic"], time=lambda: clock["time"])
     monkeypatch.setattr(poller_module, "time", clock_now)
     monkeypatch.setattr(host_limits, "time", clock_now)
+    monkeypatch.setattr(feed_state, "time", clock_now)
     async with httpx.AsyncClient() as client:
         before = FeedPoller(mock_redis)
         for _ in range(2):
@@ -682,6 +686,7 @@ def later(monkeypatch, seconds):
     clock_now = SimpleNamespace(monotonic=lambda: mono, time=lambda: wall)
     monkeypatch.setattr(poller_module, "time", clock_now)
     monkeypatch.setattr(host_limits, "time", clock_now)
+    monkeypatch.setattr(feed_state, "time", clock_now)
 
 
 async def cycle(poller, client):

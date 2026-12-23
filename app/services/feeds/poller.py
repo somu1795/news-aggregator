@@ -8,11 +8,9 @@ throttling throughput.
 """
 
 import asyncio
-import json
 import random
 import time
 from collections import Counter
-from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional
 from urllib.parse import urlparse
 
@@ -22,7 +20,9 @@ import structlog
 
 from catalog import Catalog, NewsSource, TopicSource
 from config import settings
-from keys import TOPIC_BATCH_KEY, feed_state_key
+from keys import TOPIC_BATCH_KEY
+from services.feeds import feed_state
+from services.feeds.feed_state import FeedState
 from services.feeds.host_limits import HostLimits
 from services.feeds.parse import parse
 
@@ -44,38 +44,9 @@ _FEED_HEADERS = {
 MAX_FEED_BYTES = 10_000_000  # The largest feeds are ~1 MB
 
 
-@dataclass
-class _FeedState:
-    """What the refresher remembers about a feed between cycles (it's a single long-lived process)."""
-    items: List[Dict] = field(default_factory=list)  # Its last parsed headlines
-    etag: Optional[str] = None
-    last_modified: Optional[str] = None
-    interval: float = 0.0  # Seconds until it's fetched again: 0 is every cycle
-    next_fetch: float = 0.0  # time.monotonic()
-    plain: bool = False  # Asked as a plain HTTP client, not as a browser (_ask)
-    # Its health (check_health), by the wall clock, which a restart keeps: when it last gave a usable
-    # answer (a 304, or a feed with headlines), since when it's been watched, its last error, and
-    # whether it's been reported as not working
-    answered_at: Optional[float] = None
-    watched_since: float = field(default_factory=lambda: time.time())
-    error: Optional[str] = None
-    reported: bool = False
-
-
 def _refused(status: int) -> bool:
     """An answer that may depend on who asks: a 4xx other than gone (404, 410) or slow down (429)."""
     return 400 <= status < 500 and status not in (404, 410, 429)
-
-
-def _schedule(state: _FeedState, changed: bool) -> None:
-    """New headlines: fetch every cycle; none: skip a cycle, then twice as long each time (10, 20, 30 min)."""
-    if changed:
-        state.interval = 0.0
-    else:
-        state.interval = min(settings.FEED_MAX_INTERVAL_SECONDS,
-                             max(2 * settings.REFRESH_INTERVAL_SECONDS, state.interval * 2))
-    # A little early, so a feed due "in 10 minutes" is fetched by the cycle that starts then
-    state.next_fetch = time.monotonic() + state.interval - settings.REFRESH_INTERVAL_SECONDS / 4
 
 
 class FeedPoller(HostLimits):
@@ -83,8 +54,8 @@ class FeedPoller(HostLimits):
     Every feed's last headlines, validators and schedule, and every host's pause, kept between cycles; and in
     Redis, so a restarted refresher takes them up (restore). Without them every feed was due at once after a
     restart: ~100 Google feeds asked within minutes drew a 429 and a 10-minute pause on every restart. A feed's
-    state is saved after each round of fetches that asked it (save_feeds), without the articles' texts (the
-    summarizer's copy is kept apart); if Redis is unavailable, a restart starts afresh, as before.
+    state (services/feeds/feed_state.py) is saved after each round of fetches that asked it; if Redis is
+    unavailable, a restart starts afresh, as before.
     """
 
     def __init__(self, redis_client: Optional[aioredis.Redis] = None, gates: Iterable = ()):
@@ -92,7 +63,7 @@ class FeedPoller(HostLimits):
         self.redis = redis_client
         # Hosts asked only through a gate of their own (services/google.py): its pace, pause and headers, not ours
         self.gates = {gate.host: gate for gate in gates}
-        self.feeds: Dict[str, _FeedState] = {}  # By feed URL
+        self.feeds: Dict[str, FeedState] = {}  # By feed URL
         self.dirty: set = set()  # Feeds asked since their state was last saved
         # The topic feeds' batch: {"at": when it began (monotonic time), "done": its slices asked,
         # "results": {source name: headlines}, "missed": names of those it left out for a paused host}
@@ -116,7 +87,7 @@ class FeedPoller(HostLimits):
         When a feed can't be fetched, its last headlines are reused (they still age
         out after MAX_HEADLINE_AGE_HOURS).
         """
-        state = self.feeds.setdefault(url, _FeedState())
+        state = self.feeds.setdefault(url, FeedState())
         host = urlparse(url).hostname or ""
         if self._paused(host) or time.monotonic() < state.next_fetch:
             return state.items
@@ -133,8 +104,8 @@ class FeedPoller(HostLimits):
                 if await self._slowed_down(host, response, source_name):
                     return state.items
                 if response.status_code == 304:
-                    state.answered_at, state.error = time.time(), None
-                    _schedule(state, changed=False)
+                    state.answered()
+                    state.schedule(changed=False)
                     return state.items
                 response.raise_for_status()
                 headlines = parse(response.content, source_name)
@@ -148,12 +119,12 @@ class FeedPoller(HostLimits):
                 # Other 4xx, a refusal over HTTP/2 (_ask) or a page that isn't a feed (a bot check's): asking again at once won't help
                 if (isinstance(e, (ValueError, httpx.ProtocolError))
                         or isinstance(e, httpx.HTTPStatusError) and e.response.status_code < 500):
-                    _schedule(state, changed=False)
+                    state.schedule(changed=False)
                     return state.items
                 if attempt < settings.FETCH_RETRIES - 1:
                     await asyncio.sleep(settings.BACKOFF_BASE ** attempt)
                 else:
-                    _schedule(state, changed=False)
+                    state.schedule(changed=False)
                     logger.error(
                         "Feed fetch exhausted all retries",
                         source=source_name, retries=settings.FETCH_RETRIES,
@@ -166,14 +137,14 @@ class FeedPoller(HostLimits):
         state.etag = response.headers.get("etag")
         state.last_modified = response.headers.get("last-modified")
         if headlines:
-            state.answered_at, state.error = time.time(), None
+            state.answered()
         else:
             state.error = "the feed had no headlines"
-        _schedule(state, changed)
+        state.schedule(changed)
         logger.info("Fetched headlines from source", count=len(headlines), source=source_name)
         return headlines
 
-    async def _ask(self, client: httpx.AsyncClient, source_name: str, url: str, state: _FeedState,
+    async def _ask(self, client: httpx.AsyncClient, source_name: str, url: str, state: FeedState,
                    host: str, turn) -> Optional[httpx.Response]:
         """
         Asks for a feed as the client it last answered: a browser (BROWSER_USER_AGENT), or a plain HTTP
@@ -233,7 +204,7 @@ class FeedPoller(HostLimits):
             await self.remember(self.redis, host)  # Only writes if the pause changed
         return refused
 
-    async def _get(self, client: httpx.AsyncClient, url: str, state: _FeedState, host: str,
+    async def _get(self, client: httpx.AsyncClient, url: str, state: FeedState, host: str,
                    extensions: Optional[dict] = None) -> httpx.Response:
         gate = self.gates.get(host)
         headers = dict(gate.headers) if gate else {k: v for k, v in _FEED_HEADERS.items() if not (state.plain and k == "User-Agent")}
@@ -268,72 +239,30 @@ class FeedPoller(HostLimits):
         return results_by_source
 
     def check_health(self, sources: List[NewsSource | TopicSource]) -> None:
-        """
-        Notes a feed that has given no usable answer (a 304, or a feed with headlines) for
-        FEED_DOWN_SECONDS, once in the log and in its state (which the monthly review reads:
-        services/feeds/status.py), and again when it works. Otherwise a broken feed goes unnoticed,
-        its share of a tab taken by the others: Hacker News answered 419 for a week, the Guardian
-        refused us for three days, Kyodo's feed was gone (Nov 2026).
-        """
-        now = time.time()
+        """Notes the feeds that stopped working, or work again (FeedState.note_health)."""
         for source in sources:
             state = self.feeds.get(source.url)
-            if state is None:
-                continue
-            silent = now - (state.answered_at or state.watched_since)
-            if silent >= settings.FEED_DOWN_SECONDS and not state.reported:
-                logger.error("Feed not working", source=source.name, hours=round(silent / 3600), error=state.error)
-            elif silent < settings.FEED_DOWN_SECONDS and state.reported:
-                logger.info("Feed working again", source=source.name)
-            else:
-                continue
-            state.reported = not state.reported
-            self.dirty.add(source.url)
+            if state and state.note_health(source.name):
+                self.dirty.add(source.url)
 
     async def save_feeds(self) -> None:
         """Writes the state of the feeds asked since the last save to Redis (see the class)."""
-        if not self.redis or not self.dirty:
-            return
-        now, mono = time.time(), time.monotonic()
-        try:
-            async with self.redis.pipeline(transaction=False) as pipe:
-                for url in self.dirty:
-                    state = self.feeds[url]
-                    pipe.set(feed_state_key(url), json.dumps({
-                        "url": url, "etag": state.etag, "last_modified": state.last_modified, "interval": state.interval,
-                        "plain": state.plain, "answered_at": state.answered_at, "watched_since": state.watched_since,
-                        "error": state.error, "reported": state.reported, "next_fetch": now + state.next_fetch - mono,
-                        "items": [{k: v for k, v in h.items() if k != "feed_text"} for h in state.items],
-                    }), ex=settings.FEED_STATE_TTL_SECONDS)
-                await pipe.execute()
+        if self.redis and self.dirty and await feed_state.save(self.redis, self.feeds, self.dirty):
             self.dirty.clear()
-        except aioredis.RedisError as e:
-            logger.warning("Feed states not saved", error=str(e))
 
     async def restore(self, redis_client: aioredis.Redis) -> None:
         """Takes up the host pauses, feed states and topic batch time a previous run left in Redis (at a restart)."""
         await super().restore(redis_client)
-        now, mono = time.time(), time.monotonic()
+        self.feeds.update(await feed_state.restore(redis_client))
         try:
-            async for key in redis_client.scan_iter(match="feed-state:*"):
-                value = await redis_client.get(key)
-                if not value:
-                    continue
-                saved = json.loads(value)
-                self.feeds[saved["url"]] = _FeedState(items=saved["items"], etag=saved["etag"], last_modified=saved["last_modified"],
-                                                      interval=saved["interval"], next_fetch=mono + saved["next_fetch"] - now,
-                                                      plain=saved.get("plain", False), answered_at=saved.get("answered_at"),
-                                                      watched_since=saved.get("watched_since", now), error=saved.get("error"),
-                                                      reported=saved.get("reported", False))
             batch = await redis_client.get(TOPIC_BATCH_KEY)
             if batch:
-                self.topic_feeds["at"] = mono + float(batch) - now
+                elapsed = time.time() - float(batch)
+                self.topic_feeds["at"] = time.monotonic() - elapsed
                 # The slices asked before this run's first cycle (when the last run had one due); the first, when the batch began
-                self.topic_feeds["done"] = max(1, self._slices_due(now - float(batch) - settings.REFRESH_INTERVAL_SECONDS))
-            if self.feeds:
-                logger.info("Feed states restored", feeds=len(self.feeds))
-        except (aioredis.RedisError, ValueError, KeyError, TypeError) as e:
-            logger.warning("Feed states not restored", error=str(e))
+                self.topic_feeds["done"] = max(1, self._slices_due(elapsed - settings.REFRESH_INTERVAL_SECONDS))
+        except (aioredis.RedisError, ValueError) as e:
+            logger.warning("Topic batch time not restored", error=str(e))
 
     async def fetch_topic_feeds(self, client: httpx.AsyncClient, catalog: Catalog) -> Dict[str, List[Dict]]:
         """
@@ -368,7 +297,7 @@ class FeedPoller(HostLimits):
         return max(1, settings.TOPIC_FEEDS_INTERVAL_SECONDS // settings.REFRESH_INTERVAL_SECONDS)
 
     def _slices_due(self, elapsed: float) -> int:
-        """How many of a batch's slices are due this long after it began (a quarter cycle early, as in _schedule)."""
+        """How many of a batch's slices are due this long after it began (a quarter cycle early, as in FeedState.schedule)."""
         cycle = settings.REFRESH_INTERVAL_SECONDS
         return min(self._slice_count(), int((elapsed + cycle / 4) // cycle) + 1)
 

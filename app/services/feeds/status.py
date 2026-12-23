@@ -1,6 +1,6 @@
 """
 The monthly review's view of the feeds (MAINTENANCE.md): those not working now, from the state the
-refresher keeps for each in Redis (FeedPoller.check_health). Read the state, not the logs: a deploy
+refresher keeps for each in Redis (FeedState.note_health). Read the state, not the logs: a deploy
 recreates the container and its logs with it.
 
     docker compose exec refresher python -m services.feeds.status
