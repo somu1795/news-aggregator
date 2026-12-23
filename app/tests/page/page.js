@@ -6,7 +6,7 @@ const { JSDOM } = require("jsdom");
 
 const HTML = fs.readFileSync(process.env.PAGE_HTML, "utf8");
 // The scripts are deferred: they run in order once the page is parsed, so here they go at the end of the body
-const PAGE = ["sky.js", "moonart.js", "headermoon.js", "text.js", "snap.js", "retro.js"].reduce((page, name) => {
+const PAGE = ["sky.js", "moonart.js", "headermoon.js", "text.js", "snap.js", "settings.js", "search.js", "retro.js"].reduce((page, name) => {
     const tag = new RegExp('<script src="/static/' + name.replace(".", "\\.") + '[^>]*></script>');
     if (!tag.test(page)) throw new Error("The page doesn't load /static/" + name);
     const script = fs.readFileSync(path.join(__dirname, "../../static", name), "utf8");

@@ -12,17 +12,11 @@
     if (!VIEWS.some(function (v) { return v.id === HOME_VIEW; })) HOME_VIEW = DEFAULT_VIEW;
     var STALE_MS = 60000;  // Re-fetch a cached view in the background after this long
 
-    // archive.ph/newest/<url> opens the latest snapshot directly (or archive.today's
-    // search page if there is none). 12ft.io was removed: the service is shut down.
-    var BYPASS_SERVICES = [
-        { id: "none", name: "off", prefix: null },
-        { id: "archive", name: "archive", prefix: "https://archive.ph/newest/" }
-    ];
     var PAYWALLED = JSON.parse(document.getElementById("paywalled-data").textContent);
     var SITE_NAME = document.title;  // site.yaml name, set by the server
     // text.js
-    var ago = PageText.ago, cleanTitle = PageText.cleanTitle, escapeRegExp = PageText.escapeRegExp, highlighted = PageText.highlighted,
-        hostOf = PageText.hostOf, normalize = PageText.normalize, safeUrl = PageText.safeUrl, snippetOf = PageText.snippetOf;
+    var ago = PageText.ago, cleanTitle = PageText.cleanTitle, highlighted = PageText.highlighted,
+        hostOf = PageText.hostOf, safeUrl = PageText.safeUrl, snippetOf = PageText.snippetOf;
 
     var list = document.getElementById("list");
     var statusEl = document.getElementById("status");
@@ -32,21 +26,6 @@
     var regionsEl = document.getElementById("regions");
     var topicsEl = document.getElementById("topics");
     var refreshBtn = document.getElementById("refresh");
-    var themeBtn = document.getElementById("theme");
-    var sortBtn = document.getElementById("sort");
-    var advancedEl = document.getElementById("advanced");
-    var advancedBtn = document.getElementById("advanced-toggle");
-    var installBtn = document.getElementById("install");
-    var siteIconsBtn = document.getElementById("site-icons");
-    var snapBtn = document.getElementById("snap-toggle");
-    var autoRefreshBtn = document.getElementById("auto-refresh");
-    var backActionBtn = document.getElementById("back-action");
-    var searchBtn = document.getElementById("search-toggle");
-    var searchEl = document.getElementById("search");
-    var searchInput = document.getElementById("search-input");
-    var searchNote = document.getElementById("search-note");
-    var advancedNote = document.getElementById("advanced-note");
-    var bypassEl = document.getElementById("bypass");
 
     // Per-view state, by viewKey(): { data, fetchedAt, loadedAt, loading, error }
     var SNAPSHOT_OLD_SECONDS = 900;  // A snapshot older than this means the server's refresh is stuck (STALE_AFTER_SECONDS)
@@ -60,14 +39,12 @@
         return views[key];
     }
 
-    // Paywall bypass for links to paywalled sites (see PAYWALLED), off by default
-    var bypass = read("bypassService") || "none";
-    if (!BYPASS_SERVICES.some(function (s) { return s.id === bypass; })) bypass = "none";  // e.g. a saved "12ft"
-
-    // --- Storage (may be unavailable in private windows) ---
-    function read(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
-    function write(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* ignore */ } }
-    function forget(key) { try { localStorage.removeItem(key); } catch (e) { /* ignore */ } }
+    // settings.js, search.js: the page's settings and search, with their buttons; they ask for the list to be drawn again
+    var settings = PageSettings.create({ onChange: render, onAutoRefresh: autoRefreshIfDue });
+    var search = PageSearch.create({
+        regions: VIEWS, topics: TOPICS, regionLabel: labelOf, topicLabel: topicLabel, getJson: getJson,
+        onChange: function () { render(); updateStatus(); }, onStatus: updateStatus
+    });
 
     function labelOf(id) {
         var match = VIEWS.filter(function (v) { return v.id === id; })[0];
@@ -82,42 +59,6 @@
     // e.g. "asia", "asia / sport"
     function viewName(region, topic) {
         return labelOf(region).toLowerCase() + (topic === DEFAULT_TOPIC ? "" : " / " + topicLabel(topic).toLowerCase());
-    }
-
-    // --- Theme: the server's DEFAULT_THEME until toggled ---
-    var DEFAULT_THEME = document.documentElement.getAttribute("data-theme");
-    function isDark() {
-        return document.documentElement.getAttribute("data-theme") === "dark";
-    }
-    function applyTheme(theme) {
-        if (theme) document.documentElement.setAttribute("data-theme", theme);
-        themeBtn.classList.toggle("on", isDark());
-    }
-    function toggleTheme() {
-        var next = isDark() ? "light" : "dark";
-        write("retroTheme", next);
-        applyTheme(next);
-    }
-    applyTheme(read("retroTheme"));
-
-    // --- Bypass selector ---
-    function renderBypass() {
-        while (bypassEl.childNodes.length > 1) bypassEl.removeChild(bypassEl.lastChild);
-        BYPASS_SERVICES.forEach(function (service) {
-            var b = document.createElement("button");
-            b.type = "button";
-            b.textContent = service.id === bypass ? "[" + service.name + "]" : service.name;
-            if (service.id === bypass) b.className = "on";
-            b.setAttribute("aria-pressed", service.id === bypass ? "true" : "false");
-            b.style.marginLeft = "1ch";
-            b.addEventListener("click", function () {
-                bypass = service.id;
-                write("bypassService", bypass);
-                renderBypass();
-                render();
-            });
-            bypassEl.appendChild(b);
-        });
     }
 
     // --- Region and topic tabs: real links (shareable, open in new tab), switched in place on click ---
@@ -187,340 +128,9 @@
     }
 
     // --- Rendering (always of the current view) ---
-    // Order of the list. "mix" is the server's: each feed's own ranking, interleaved by weight,
-    // its top headlines giving their places up after a while there.
-    var SORTS = ["mix", "newest", "oldest", "random"];
-    var sortMode = SORTS.indexOf(read("retroSort")) >= 0 ? read("retroSort") : SORTS[0];
-    var shuffleKeys = Object.create(null);  // Link -> random number; kept while "random" stays selected, so refreshes don't reshuffle
-
-    function sorted(items) {
-        var copy = items.slice();
-        if (sortMode === "newest") copy.sort(function (a, b) { return b.published - a.published; });
-        else if (sortMode === "oldest") copy.sort(function (a, b) { return a.published - b.published; });
-        else if (sortMode === "random") {
-            copy.forEach(function (item) { if (!(item.link in shuffleKeys)) shuffleKeys[item.link] = Math.random(); });
-            copy.sort(function (a, b) { return shuffleKeys[a.link] - shuffleKeys[b.link]; });
-        }
-        return copy;
-    }
-
-    function cycleSort() {
-        sortMode = SORTS[(SORTS.indexOf(sortMode) + 1) % SORTS.length];
-        if (sortMode === "random") shuffleKeys = Object.create(null);  // A fresh shuffle each time it's chosen
-        write("retroSort", sortMode);
-        renderSort();
-        render();
-    }
-
-    function renderSort() {
-        document.getElementById("sort-mode").textContent = sortMode;
-        sortBtn.classList.toggle("on", sortMode !== SORTS[0]);
-    }
-
-    // --- Advanced: reset, install, site icons ---
-    function toggleAdvanced() {
-        advancedEl.hidden = !advancedEl.hidden;
-        advancedBtn.classList.toggle("on", !advancedEl.hidden);
-        advancedBtn.setAttribute("aria-expanded", String(!advancedEl.hidden));
-        showNote("");
-    }
-
-    // A short message in the advanced row, cleared after `seconds`
-    var noteTimer = null;
-    function showNote(text, seconds) {
-        clearTimeout(noteTimer);
-        advancedNote.textContent = text;
-        if (text) noteTimer = setTimeout(function () { advancedNote.textContent = ""; }, seconds * 1000);
-    }
-
-    // Each website's icon before its headlines, served from our own domain (/site-icon/<domain>)
-    var siteIcons = read("retroSiteIcons") !== "off";  // On unless turned off
-    function renderSiteIcons() {
-        siteIconsBtn.textContent = "site icons: " + (siteIcons ? "on" : "off");
-        siteIconsBtn.classList.toggle("on", siteIcons);
-        siteIconsBtn.setAttribute("aria-pressed", String(siteIcons));
-    }
-    function toggleSiteIcons() {
-        siteIcons = !siteIcons;
-        write("retroSiteIcons", siteIcons ? "on" : "off");
-        renderSiteIcons();
-        render();
-    }
-
-    // A "snap" button under each open summary, which saves the headline and summary as an image (snap.js), and
-    // with it, by mode: the headline's link copied (image), the link given to the share sheet as the caption (url),
-    // or the headline and its link both copied and as the caption (text). Or no snap button (off). Kept under its
-    // first name, retroSnippet ("on", from before the modes, is the default)
-    var SNAP_MODES = ["image", "url", "text", "off"];
-    var snapMode = SNAP_MODES.indexOf(read("retroSnippet")) >= 0 ? read("retroSnippet") : SNAP_MODES[0];
-    function renderSnapSetting() {
-        snapBtn.textContent = "snap: " + snapMode.padEnd(5, " ");  // Same width for every mode, so the row doesn't reflow
-        snapBtn.classList.toggle("on", snapMode !== "off");
-    }
-    function cycleSnapMode() {
-        snapMode = SNAP_MODES[(SNAP_MODES.indexOf(snapMode) + 1) % SNAP_MODES.length];
-        write("retroSnippet", snapMode);
-        renderSnapSetting();
-        render();
-    }
-
-    // Auto refresh: re-fetch the open view once it's older than the chosen period, only while the page is visible
-    var AUTO_REFRESH = [{ id: "off", ms: 0 }, { id: "5m", ms: 300000 }, { id: "15m", ms: 900000 },
-        { id: "30m", ms: 1800000 }, { id: "1h", ms: 3600000 }];
-    var autoRefresh = AUTO_REFRESH.filter(function (p) { return p.id === read("retroAutoRefresh"); })[0] || AUTO_REFRESH[0];
-    function renderAutoRefresh() {
-        autoRefreshBtn.textContent = "auto refresh: " + autoRefresh.id.padEnd(3, " ");  // Same width for every period, so the row doesn't reflow
-        autoRefreshBtn.classList.toggle("on", autoRefresh.ms > 0);
-    }
-    function cycleAutoRefresh() {
-        autoRefresh = AUTO_REFRESH[(AUTO_REFRESH.indexOf(autoRefresh) + 1) % AUTO_REFRESH.length];
-        write("retroAutoRefresh", autoRefresh.id);
-        renderAutoRefresh();
-        autoRefreshIfDue();
-    }
-    // Back action: "exit" (the default) updates the address in place when switching tabs, so Back
-    // leaves the site (as an installed app should); "last tab" adds a history entry per switch
-    var backToLastTab = read("retroBackAction") === "last tab";
-    function renderBackAction() {
-        backActionBtn.textContent = "back action: " + (backToLastTab ? "last tab" : "exit".padEnd(8, "\u00a0"));  // Same width either way
-        backActionBtn.classList.toggle("on", backToLastTab);
-    }
-    function toggleBackAction() {
-        backToLastTab = !backToLastTab;
-        write("retroBackAction", backToLastTab ? "last tab" : "exit");
-        renderBackAction();
-    }
-
-    // --- Search: every tab's headlines and summaries, in the browser ---
-    // Opening it loads every tab's headlines in one response (/api/search-index, cached by Cloudflare),
-    // then each keystroke filters in memory. Every word typed must start a word in the headline, source
-    // or summary (case and accents ignored); headline matches first, newest first.
-    var SEARCH_LIMIT = 100;
-    var SEARCH_STALE_MS = 5 * 60 * 1000;
-    var search = { active: false, query: "", index: null, loadedAt: 0, loading: false, error: null, matches: [], count: 0, olderCount: 0 };
-
-    function searching() { return search.active && search.query.trim() !== ""; }
-    function loadSearchIndex() {
-        if (search.loading || (search.index && Date.now() - search.loadedAt < SEARCH_STALE_MS)) return;
-        search.loading = true;
-        search.error = null;
-        updateSearchNote();
-        getJson("/api/search-index")
-            .then(function (body) {
-                search.index = indexOf(Array.isArray(body.items) ? body.items : []);
-                search.loadedAt = Date.now();
-            })
-            .catch(function (error) {
-                search.error = error.message;  // Keep any older index; reopening search tries again
-            })
-            .then(function () {
-                search.loading = false;
-                updateSearchNote();
-                render();
-                updateStatus();
-            });
-    }
-    // One entry per story: the server lists each link once, with the views it's in ("asia:tech");
-    // the tabs' headlines of one story (the same "story", which a story's headline has in every tab,
-    // or the same headline from another outlet) are one entry's members
-    function indexOf(items) {
-        var seen = Object.create(null), stories = new Map(), index = [];  // No inherited keys: a headline "constructor" is just a headline
-        items.forEach(function (item) {
-            var title = normalize(cleanTitle(item.title, item.source));
-            var key = title.replace(/[^a-z0-9]+/g, " ").trim();
-            var entry = (item.story != null && stories.get(item.story)) || seen[key];
-            if (!entry) {
-                entry = { members: [], titles: [], views: [], text: "" };
-                index.push(entry);
-            }
-            seen[key] = entry;
-            if (item.story != null) stories.set(item.story, entry);
-            entry.members.push(item);
-            entry.titles.push(title);
-            entry.text += " " + normalize(cleanTitle(item.title, item.source) + " " + item.source + " " + (item.summary || ""));
-            (item.views || []).forEach(function (view) {
-                var parts = view.split(":");
-                entry.views.push([parts[0], parts[1] || DEFAULT_TOPIC]);
-            });
-        });
-        // A story from several outlets: its tabs in tab order, which sets the order of its "where" label
-        index.forEach(function (entry) { entry.views.sort(function (a, b) { return tabPosition(a) - tabPosition(b); }); });
-        return index;
-    }
-    function tabPosition(view) {  // [region, topic]: each region, then its topics
-        return VIEWS.findIndex(function (v) { return v.id === view[0]; }) * TOPICS.length +
-            TOPICS.findIndex(function (t) { return t.id === view[1]; });
-    }
-    function whereLabel(inViews) {
-        var regions = [], topics = [];
-        inViews.forEach(function (view) {
-            var region = labelOf(view[0]).toLowerCase(), topic = topicLabel(view[1]).toLowerCase();
-            if (view[0] !== DEFAULT_VIEW && regions.indexOf(region) < 0) regions.push(region);
-            if (view[1] !== DEFAULT_TOPIC && topics.indexOf(topic) < 0) topics.push(topic);
-        });
-        var everyRegion = regions.length === VIEWS.length - 1;
-        return (everyRegion ? "every region" : regions.length ? regions.join(", ") : labelOf(DEFAULT_VIEW).toLowerCase()) +
-            (topics.length ? " / " + topics.join(", ") : "");
-    }
-    function searchResults() {
-        // Each word must start a word in the text ("elect" finds "election", "ai" doesn't find "said")
-        var words = normalize(search.query).split(/\s+/).filter(Boolean).map(function (w) {
-            return new RegExp("(^|[^a-z0-9])" + escapeRegExp(w));
-        });
-        function all(text) { return words.every(function (w) { return w.test(text); }); }
-        var inTitle = [], inSummary = [];
-        search.index.forEach(function (entry) {
-            var lead = entry.titles.findIndex(all);  // A story is shown by a headline that matches, if one does
-            entry.lead = entry.members[Math.max(lead, 0)];
-            if (lead >= 0) inTitle.push(entry);
-            else if (all(entry.text)) inSummary.push(entry);
-        });
-        function newest(a, b) { return b.lead.published - a.lead.published; }
-        inSummary.forEach(function (entry) { entry.inSummaryOnly = true; });
-        inTitle.forEach(function (entry) { entry.inSummaryOnly = false; });
-        var matches = inTitle.sort(newest).concat(inSummary.sort(newest));
-        search.matches = matches;
-        search.count = matches.length;
-        return matches.slice(0, SEARCH_LIMIT).map(function (entry) {
-            var item = Object.assign({}, entry.lead, { related: [], where: whereLabel(entry.views), inSummaryOnly: entry.inSummaryOnly });
-            entry.members.forEach(function (member) { addRelated(item, [member].concat(member.related || [])); });
-            return item;
-        });
-    }
-    // Other headlines of an item's story, under it: each link once, not the item's own
-    function addRelated(item, others) {
-        var listed = new Set([item.link].concat(item.related.map(function (other) { return other.link; })));
-        others.forEach(function (other) {
-            if (listed.has(other.link)) return;
-            listed.add(other.link);
-            item.related.push({ title: other.title, link: other.link, source: other.source, comments: other.comments });
-        });
-    }
-    // Highlighting: the searched words (two letters or more) wherever they start a word,
-    // found on the normalized text and mapped back to the original's letters ("cafe" marks "Café")
-    function highlightWords() {
-        if (!searching()) return [];
-        var corrected = older.result ? older.result.corrected.map(function (c) { return normalize(c.to); }) : [];
-        return normalize(search.query).split(/\s+/).concat(corrected).filter(function (w) { return w.length >= 2; });
-    }
-    function updateSearchNote() {
-        searchNote.textContent = search.loading ? "loading every tab..." :
-            search.error ? "couldn't load " + (search.index ? "the latest headlines" : "the headlines") + " (" + search.error +
-                "); reopen search to try again" : "";
-    }
-    function openSearch() {
-        search.active = true;
-        searchEl.hidden = false;
-        searchBtn.classList.add("on");
-        searchBtn.setAttribute("aria-expanded", "true");
-        searchInput.focus();
-        loadSearchIndex();
-        render();
-        updateStatus();
-    }
-    function closeSearch(redraw) {
-        search.active = false;
-        search.query = "";
-        searchInput.value = "";
-        searchEl.hidden = true;
-        searchBtn.classList.remove("on");
-        searchBtn.setAttribute("aria-expanded", "false");
-        stopOlder();
-        if (redraw !== false) {
-            render();
-            updateStatus();
-        }
-    }
-
-    // --- Older headlines: the server's archive, listed with the tabs' search results ---
-    // Asked for once typing pauses (OLDER_DELAY_MS); a newer keystroke cancels the request in flight, and
-    // recent answers are kept, so going back to a query shows its results at once. Headlines the tabs'
-    // search already found are left out. 50 at a time: "more headlines" adds the next 50.
-    var OLDER_DELAY_MS = 60;
-    var OLDER_KEPT = 30;
-    var older = { key: "", result: null, loading: false, error: null, timer: 0, controller: null, kept: new Map() };
-
-    function olderKey() { return normalize(search.query).trim().replace(/\s+/g, " "); }
-    function scheduleOlder() {
-        clearTimeout(older.timer);
-        if (older.controller) older.controller.abort();
-        older.controller = null;
-        older.key = olderKey();
-        older.error = null;
-        older.result = searching() ? older.kept.get(older.key) || null : null;
-        older.loading = searching() && !older.result;
-        if (older.loading) older.timer = setTimeout(fetchOlder, OLDER_DELAY_MS);
-    }
-    function fetchOlder(after) {
-        var key = older.key, before = older.result, controller = older.controller = new AbortController();
-        getJson("/api/search?q=" + encodeURIComponent(search.query.trim()) + (after ? "&after=" + after : ""), controller.signal)
-            .then(function (body) {
-                if (after) body = Object.assign({}, body, { items: before.items.concat(body.items) });  // Added to those listed
-                older.kept.delete(key);
-                older.kept.set(key, body);
-                if (older.kept.size > OLDER_KEPT) older.kept.delete(older.kept.keys().next().value);  // The oldest
-                if (key === older.key) older.result = body;
-            })
-            .catch(function (error) {
-                if (key === older.key && error.name !== "AbortError") older.error = error.message;
-            })
-            .then(function () {
-                if (key !== older.key) return;  // A newer query took over
-                older.loading = false;
-                older.controller = null;
-                render();
-                updateStatus();
-            });
-    }
-    function moreOlder() {
-        if (older.loading) return;
-        older.loading = true;
-        older.error = null;
-        this.textContent = "loading more headlines...";
-        fetchOlder(older.result.next);
-        updateStatus();
-    }
-    function stopOlder() {
-        clearTimeout(older.timer);
-        if (older.controller) older.controller.abort();
-        older.controller = null;
-        older.key = "";
-        older.result = null;
-        older.loading = false;
-    }
-    function titleKey(item) { return cleanTitle(item.title, item.source).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
-    // The older stories to list: one the tabs' search found (searchResults(), `found`), or one listed
-    // already (from an earlier page), gets the archive's headlines of it under it instead; else none
-    // of the headlines the tabs' search found, each headline once
-    function olderItems(found) {
-        var shown = new Set(), byStory = new Map();
-        found.forEach(function (item) { if (item.story != null) byStory.set(item.story, item); });
-        search.matches.forEach(function (entry) {
-            entry.members.forEach(function (member) {
-                shown.add(member.link);
-                shown.add(titleKey(member));
-                (member.related || []).forEach(function (other) { shown.add(other.link); });
-            });
-        });
-        var words = older.result.words.map(function (w) { return new RegExp("(^|[^a-z0-9])" + escapeRegExp(normalize(w))); });
-        var list = [];
-        older.result.items.forEach(function (item) {
-            var into = item.story != null && byStory.get(item.story);
-            if (into) return addRelated(into, [item].concat(item.related || []));
-            var key = titleKey(item);
-            if (shown.has(item.link) || shown.has(key)) return;
-            shown.add(key);
-            var title = normalize(cleanTitle(item.title, item.source));
-            var copy = Object.assign({}, item, { related: [], inSummaryOnly: !words.every(function (w) { return w.test(title); }) });
-            addRelated(copy, item.related || []);
-            if (item.story != null) byStory.set(item.story, copy);
-            list.push(copy);
-        });
-        return list;
-    }
     function autoRefreshIfDue() {
-        if (!autoRefresh.ms || document.hidden) return;
-        if (Date.now() - stateOf(current, currentTopic).loadedAt >= autoRefresh.ms) load(current, currentTopic);
+        if (!settings.autoRefreshMs() || document.hidden) return;
+        if (Date.now() - stateOf(current, currentTopic).loadedAt >= settings.autoRefreshMs()) load(current, currentTopic);
     }
 
     // Summaries made since the open tab was loaded (the summarizer writes them all the time; each snapshot
@@ -532,7 +142,7 @@
     var SNAPSHOT_LATE_MS = 30000;  // The refresher's publishing takes a moment past the time it's due
     var SUMMARY_CHECK_MS = 2 * 60 * 1000;
     function summariesIfDue() {
-        if (autoRefresh.ms || document.hidden || search.active) return;
+        if (settings.autoRefreshMs() || document.hidden || search.isOpen()) return;
         var region = current, topic = currentTopic, state = stateOf(region, topic), now = Date.now();
         if (!state.data || state.loading || !state.expiresAt) return;
         if (now < state.expiresAt * 1000 + SNAPSHOT_LATE_MS || now - state.checkedAt < SUMMARY_CHECK_MS) return;
@@ -543,7 +153,7 @@
             (Array.isArray(body.data) ? body.data : []).forEach(function (one) { if (one.summary) summaries[one.link] = one.summary; });
             var gained = (state.data || []).filter(function (one) { return !one.summary && summaries[one.link]; });
             gained.forEach(function (one) { one.summary = summaries[one.link]; });
-            if (region === current && topic === currentTopic && !search.active) gained.forEach(redrawItem);
+            if (region === current && topic === currentTopic && !search.isOpen()) gained.forEach(redrawItem);
         }).catch(function () {});  // Asked again at the next check
     }
 
@@ -552,64 +162,21 @@
     function redrawItem(item) {
         var at = shown[item.link];
         if (!at || !at.li.parentNode || at.li.contains(document.activeElement)) return;
-        var li = renderItem(item, at.i, bypassService(), highlightWords());
+        var li = renderItem(item, at.i, settings.bypassService(), search.words());
         if (!li) return;
         at.li.parentNode.replaceChild(li, at.li);
         at.li = li;
     }
 
-    // The browser offers installing (beforeinstallprompt) only when it can and the app isn't installed yet
-    var installPrompt = null;
-    function isInstalled() {
-        return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
-    }
-    function renderInstall() {
-        installBtn.textContent = isInstalled() ? "installed" : "install";
-        installBtn.disabled = isInstalled();
-    }
-    function install() {
-        if (!installPrompt) {
-            showNote("This browser isn't offering to install right now (it may already be installed). " +
-                "Use its menu instead: Install app, or Share \u2192 Add to Home Screen on iPhone.", 12);
-            return;
-        }
-        installPrompt.prompt();
-        installPrompt.userChoice.then(function () { installPrompt = null; renderInstall(); });
-    }
-    window.addEventListener("beforeinstallprompt", function (event) {
-        event.preventDefault();  // Shown from the install button instead
-        installPrompt = event;
-        renderInstall();
-    });
-    window.addEventListener("appinstalled", function () {
-        installPrompt = null;
-        showNote("Installed.", 4);
-        renderInstall();
-    });
-
     function resetAll() {
-        ["retroRegion", "retroTopic", "retroSort", "retroTheme", "bypassService", "retroSiteIcons", "retroSnippet", "retroAutoRefresh", "retroBackAction"].forEach(forget);  // bypassService: shared with the old classic page
+        settings.reset();
         openSummaries = Object.create(null);
         openRelated = Object.create(null);
-        sortMode = SORTS[0];
-        shuffleKeys = Object.create(null);
-        siteIcons = true;
-        snapMode = SNAP_MODES[0];
-        autoRefresh = AUTO_REFRESH[0];
-        backToLastTab = false;
-        bypass = "none";
-        applyTheme(DEFAULT_THEME);
-        renderBypass();
-        renderSort();
-        renderSiteIcons();
-        renderSnapSetting();
-        renderAutoRefresh();
-        renderBackAction();
         selectView(HOME_VIEW, DEFAULT_TOPIC, true);
-        forget("retroRegion");  // Back to following the visitor's location
-        forget("retroTopic");
+        settings.forget("retroRegion");  // Back to following the visitor's location
+        settings.forget("retroTopic");
         render();
-        showNote("Back to the defaults.", 3);
+        settings.showNote("Back to the defaults.", 3);
     }
 
     // Open summaries, by link: they stay open when the list is re-rendered
@@ -635,21 +202,17 @@
     // The open tab's headlines as listed, by link: { li, i } (a summary made since is added to its own, summariesIfDue)
     var shown = Object.create(null);
 
-    function bypassService() {
-        return BYPASS_SERVICES.filter(function (s) { return s.id === bypass; })[0];
-    }
-
     function render() {
         var refocus = document.activeElement && document.activeElement.classList.contains("more");
         list.textContent = "";
         notice.hidden = true;
         shown = Object.create(null);
         var items = itemsToShow() || [];
-        var service = bypassService();
-        var words = highlightWords();
+        var service = settings.bypassService();
+        var words = search.words();
         var mark = true;
-        var more = items.length && searching() && older.result && older.result.next ? moreMark() : null;
-        var moreFirst = more && older.result.next.charAt(0) === "t";  // Headline matches to come: before the summary matches
+        var more = items.length && search.more() ? search.moreMark() : null;
+        var moreFirst = more && search.more() === "titles";  // Headline matches to come: before the summary matches
         items.forEach(function (item, i) {
             if (mark && item.inSummaryOnly) {
                 if (moreFirst) list.appendChild(more);
@@ -658,7 +221,7 @@
             }
             var li = renderItem(item, i, service, words);
             if (li) list.appendChild(li);
-            if (li && !searching()) shown[item.link] = { li: li, i: i };
+            if (li && !search.searching()) shown[item.link] = { li: li, i: i };
         });
         if (more && !more.parentNode) list.appendChild(more);
         if (refocus && more) more.firstChild.focus({ preventScroll: true });
@@ -667,15 +230,9 @@
     // The open view's items in the chosen order, or the search results in theirs (whatever the sort);
     // null if there's nothing to list (with a notice saying why)
     function itemsToShow() {
-        if (searching()) {
-            if (!search.index) return null;  // Still loading, or failed; the status line says so
-            var found = searchResults(), archived = older.result ? olderItems(found) : [];
-            search.olderCount = archived.length;
-            // The tabs' and the archive's together: headline matches first, then the rest, each newest first
-            var items = found.concat(archived).sort(function (a, b) {
-                return a.inSummaryOnly - b.inSummaryOnly || b.published - a.published;
-            });
-            if (!items.length && older.result) showNotice("nothing matches \u201c" + search.query.trim() + "\u201d", false);
+        if (search.searching()) {
+            var items = search.results();
+            if (items && !items.length && search.archiveAnswered()) showNotice("nothing matches \u201c" + search.query() + "\u201d", false);
             return items;
         }
         var state = stateOf(current, currentTopic);
@@ -683,7 +240,7 @@
             if (state.error) showNotice("could not load " + viewName(current, currentTopic) + ": " + state.error, true);
             return null;
         }
-        if (state.data.length) return sorted(state.data);
+        if (state.data.length) return settings.sorted(state.data);
         showNotice("no headlines for " + viewName(current, currentTopic) + " right now.", false);
         return null;
     }
@@ -693,18 +250,6 @@
         var li = document.createElement("li");
         li.className = "group-mark";
         li.textContent = "\u00b7 in summaries \u00b7";
-        return li;
-    }
-
-    // The archive has more: where its next ones will be listed
-    function moreMark() {
-        var li = document.createElement("li"), button = document.createElement("button");
-        li.className = "group-mark";
-        button.type = "button";
-        button.className = "more";
-        button.textContent = older.loading ? "loading more headlines..." : "more headlines";
-        button.addEventListener("click", moreOlder);
-        li.appendChild(button);
         return li;
     }
 
@@ -719,7 +264,7 @@
         var num = document.createElement("span");
         num.className = "num";
         // A tab's rank; search results have none: each page of older headlines adds results among them
-        num.textContent = searching() ? "" : (i + 1) + ".";
+        num.textContent = search.searching() ? "" : (i + 1) + ".";
         li.appendChild(num);
         li.appendChild(headline(item, href, host, words));
 
@@ -760,7 +305,7 @@
     // The website's icon (with site icons on), the linked title and the domain
     function headline(item, href, host, words) {
         var body = document.createElement("div");
-        if (siteIcons && host) {
+        if (settings.siteIcons() && host) {
             var icon = document.createElement("img");
             icon.className = "site-icon";
             icon.src = "/site-icon/" + encodeURIComponent(host);
@@ -791,6 +336,7 @@
         block.appendChild(highlighted(item.summary, words));
         var note = document.createElement("small");
         note.textContent = "machine summary · may contain errors";
+        var snapMode = settings.snapMode();
         if (snapMode !== "off") {
             var snap = document.createElement("button");
             snap.type = "button";
@@ -798,7 +344,7 @@
             snap.title = "Save this headline and its summary as an image" + {
                 image: ", and copy its link", url: ", with its link as the caption when shared",
                 text: ", and copy the headline and its link (also the caption when shared)" }[snapMode];
-            snap.addEventListener("click", function () { Snap.save(item, snap, snapMode, siteIcons); });
+            snap.addEventListener("click", function () { Snap.save(item, snap, snapMode, settings.siteIcons()); });
             note.appendChild(document.createTextNode(" · "));
             note.appendChild(snap);
         }
@@ -855,19 +401,9 @@
     }
 
     function updateStatus() {
-        if (search.active) {
-            if (!search.index) setStatus(search.error ? "search \u00b7 could not load the headlines" : "search \u00b7 loading every tab...");
-            else if (!searching()) setStatus("search \u00b7 type to search " + search.index.length + " headlines in every tab");
-            else {
-                var total = search.count + search.olderCount, shown = Math.min(search.count, SEARCH_LIMIT) + search.olderCount;
-                setStatus("search \u00b7 " + total + (total === 1 ? " result" : " results") +
-                    (total > shown ? " (showing " + shown + ")" : "") +
-                    (older.result ? older.result.corrected.map(function (c) {
-                        return " \u00b7 showing \u201c" + c.to + "\u201d for \u201c" + c.from + "\u201d";
-                    }).join("") : ""), "",
-                    older.loading ? " \u00b7 searching older headlines..." :
-                        older.error ? " \u00b7 couldn't search older headlines (" + older.error + ")" : "");
-            }
+        if (search.isOpen()) {
+            var found = search.status();
+            setStatus(found.text, "", found.busy);
             return;
         }
         var state = stateOf(current, currentTopic);
@@ -947,22 +483,22 @@
     }
 
     function selectView(region, topic, byUser) {
-        if (byUser && search.active) closeSearch(false);  // Picking a tab leaves the search
+        if (byUser && search.isOpen()) search.close(false);  // Picking a tab leaves the search
         if (!isView(region)) region = DEFAULT_VIEW;
         if (!isTopic(topic)) topic = DEFAULT_TOPIC;
         var changed = region !== current || topic !== currentTopic;
         current = region;
         currentTopic = topic;
         if (byUser) {  // Remember the user's own choices only, not the starting region
-            write("retroRegion", region);
-            write("retroTopic", topic);
+            settings.write("retroRegion", region);
+            settings.write("retroTopic", topic);
         }
         // The address stays as it is (the last tab is remembered, so a refresh reopens it). By default
         // the switch replaces the history entry, so Back leaves the site; with back action "last tab",
         // each switch is a history entry of its own, holding its tab
         if (byUser && changed) {
             var entry = { region: region, topic: topic };
-            if (backToLastTab) history.pushState(entry, "", addressWithoutTab());
+            if (settings.backToLastTab()) history.pushState(entry, "", addressWithoutTab());
             else history.replaceState(entry, "", addressWithoutTab());
         }
         document.title = region === DEFAULT_VIEW && topic === DEFAULT_TOPIC ? SITE_NAME : SITE_NAME + " / " + viewName(region, topic);
@@ -981,25 +517,7 @@
 
     // --- Wiring ---
     refreshBtn.addEventListener("click", function () { load(current, currentTopic); });
-    themeBtn.addEventListener("click", toggleTheme);
-    sortBtn.addEventListener("click", cycleSort);
-    advancedBtn.addEventListener("click", toggleAdvanced);
     document.getElementById("reset").addEventListener("click", resetAll);
-    installBtn.addEventListener("click", install);
-    siteIconsBtn.addEventListener("click", toggleSiteIcons);
-    snapBtn.addEventListener("click", cycleSnapMode);
-    autoRefreshBtn.addEventListener("click", cycleAutoRefresh);
-    backActionBtn.addEventListener("click", toggleBackAction);
-    searchBtn.addEventListener("click", function () { if (search.active) closeSearch(); else openSearch(); });
-    searchInput.addEventListener("input", function () {
-        search.query = searchInput.value;
-        scheduleOlder();
-        render();
-        updateStatus();
-    });
-    searchInput.addEventListener("keydown", function (event) {
-        if (event.key === "Escape") { closeSearch(); searchBtn.focus(); }
-    });
     document.addEventListener("visibilitychange", function () {  // Catch up on returning to the tab
         autoRefreshIfDue();
         summariesIfDue();
@@ -1009,17 +527,17 @@
         var entry = event.state || {};
         selectView(isView(entry.region) ? entry.region : fromUrl("region", isView) || DEFAULT_VIEW,
             isTopic(entry.topic) ? entry.topic : fromUrl("topic", isTopic) || DEFAULT_TOPIC, false);
-        write("retroRegion", current);  // A refresh reopens the tab shown, as after a click
-        write("retroTopic", currentTopic);
+        settings.write("retroRegion", current);  // A refresh reopens the tab shown, as after a click
+        settings.write("retroTopic", currentTopic);
     });
     document.addEventListener("keydown", function (event) {
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         if (event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
-        if (event.key === "/") { event.preventDefault(); openSearch(); return; }  // Don't type the "/" into the box
+        if (event.key === "/") { event.preventDefault(); search.open(); return; }  // Don't type the "/" into the box
         if (event.key === "r") load(current, currentTopic);
-        else if (event.key === "d") toggleTheme();
-        else if (event.key === "s") cycleSort();
-        else if (event.key === "a") toggleAdvanced();
+        else if (event.key === "d") settings.toggleTheme();
+        else if (event.key === "s") settings.cycleSort();
+        else if (event.key === "a") settings.toggleAdvanced();
         else if (event.key === "t" || event.key === "T") {
             var index = TOPICS.map(function (t) { return t.id; }).indexOf(currentTopic);
             var step = event.key === "t" ? 1 : TOPICS.length - 1;  // Shift+t goes back
@@ -1034,13 +552,6 @@
         if (window.HeaderMoon) HeaderMoon.render();
     }, 30000);
 
-    renderBypass();
-    renderSort();
-    renderSiteIcons();
-    renderSnapSetting();
-    renderAutoRefresh();
-    renderBackAction();
-    renderInstall();
     if (window.HeaderMoon) HeaderMoon.render();
     // A view in the URL wins (shared links); otherwise reopen the last one viewed (the rule is retro.html's firstTab,
     // which has already asked for that tab's headlines)
