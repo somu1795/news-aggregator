@@ -109,10 +109,11 @@ class Settings(BaseSettings):
     GOOGLE_LINK_REST_SECONDS: float = 0.0
     GOOGLE_LINK_REST_MAX_SECONDS: float = 0.0
     # The longest pause after Google refuses a connection (Retry-After included), and how long after a pause it
-    # must go unrefused for its strikes to be forgotten. 2 h left links undecoded for hours (Dec 5-11, 2026); 10 min,
-    # strikes forgotten at the first answer, let Google refuse the direct connection again minutes after each
-    # pause, 3-6 times an hour (Dec 14-16). Feed sites' pauses still double to FEED_BACKOFF_MAX_SECONDS
-    GOOGLE_PAUSE_MAX_SECONDS: int = 3600
+    # must go unrefused for its strikes to be forgotten: the first pause's length, so pauses don't grow. Doubling
+    # to 2 h (Dec 5-11, 2026) or 1 h (Dec 17-23), 20-25% of the tabs' headlines kept Google's link; at 10 min
+    # (Dec 12-16) 1-11% did, though Google refused more often (3-6 times an hour on the direct connection).
+    # Feed sites' pauses still double to FEED_BACKOFF_MAX_SECONDS
+    GOOGLE_PAUSE_MAX_SECONDS: int = 600
     # Waiting Google links looked up on Bing News instead (services/links/bing.py): one lookup this often
     # (~360 an hour, the ~1,100 waiting on Dec 11, 2026 in ~3 hours)...
     BING_LOOKUP_GAP_SECONDS: float = 10.0

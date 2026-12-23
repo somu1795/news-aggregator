@@ -51,7 +51,6 @@ async def test_custom_resolver_success_skips_fallback(mock_redis):
 async def test_fallback_used_when_custom_resolver_fails(mock_redis, monkeypatch):
     """Custom resolver returns a Google URL (no c-wiz data-p) -> fallback decodes it and caches the result."""
     respx.get(GOOGLE_URL).mock(return_value=httpx.Response(200, text=PAGE_WITH_SIGNATURE))
-    respx.get(ARTICLE_PAGE).mock(return_value=httpx.Response(200, text=PAGE_WITH_SIGNATURE))
     batch = respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(PUBLISHER_URL)))
 
     async with httpx.AsyncClient() as client:
@@ -68,12 +67,11 @@ async def test_both_fail_returns_custom_result(mock_redis, monkeypatch):
     monkeypatch.setattr("services.links.google_news.settings.FETCH_RETRIES", 1)
     page = '<html><body>nothing useful</body></html>'
     respx.get(GOOGLE_URL).mock(return_value=httpx.Response(200, text=page))
-    respx.get(ARTICLE_PAGE).mock(return_value=httpx.Response(200, text=page))
 
     async with httpx.AsyncClient() as client:
         result = await resolve_link(client, mock_redis, GOOGLE_URL)
 
-    assert "news.google.com" in result
+    assert result == GOOGLE_URL
 
 
 @respx.mock
@@ -150,8 +148,8 @@ async def test_googles_pause_outlasts_a_restart(mock_redis, monkeypatch):
 @respx.mock
 async def test_googles_pauses_stop_growing_at_their_cap(mock_redis, monkeypatch):
     """
-    Pauses doubling to 2 h left links undecoded for hours, with Google refusing as often (Dec 11, 2026); held at
-    10 min, Google refused the direct connection again minutes after each one (3-6 an hour, Dec 14-16).
+    Pauses doubling to 2 h, then 1 h, left links undecoded for hours and 20-25% of headlines on Google's (Dec 11 and
+    Dec 17-23, 2026); held at 10 min, Google refuses more often but far more are decoded (1-11%, Dec 12-16).
     """
     from types import SimpleNamespace
     from services.feeds import host_limits, poller as poller_module
@@ -166,7 +164,82 @@ async def test_googles_pauses_stop_growing_at_their_cap(mock_redis, monkeypatch)
             await resolve_link(client, mock_redis, f"https://news.google.com/rss/articles/CBMi{n}")
             pauses.append(round(limits.backoff["news.google.com"].until - now))
             now = limits.backoff["news.google.com"].until + 1
-    assert pauses == [600, 1200, 2400, 3600, 3600] and settings.GOOGLE_PAUSE_MAX_SECONDS == 3600
+    assert pauses == [600] * 5 and settings.GOOGLE_PAUSE_MAX_SECONDS == 600
+
+
+SORRY_PAGE = "https://www.google.com/sorry/index?continue=https://news.google.com/rss/articles/CBMiTestArticle123"
+
+
+@respx.mock
+async def test_a_refusal_through_googles_sorry_page_pauses_it_too(mock_redis):
+    """Google may refuse by redirecting to www.google.com/sorry, which answers the 429: a refusal like any other."""
+    page = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(302, headers={"Location": SORRY_PAGE}))
+    respx.get(SORRY_PAGE).mock(return_value=httpx.Response(429))
+    fallback_page = respx.get(ARTICLE_PAGE)
+    async with httpx.AsyncClient() as client:
+        with capture_logs() as logs:
+            assert await resolve_link(client, mock_redis, GOOGLE_URL) == GOOGLE_URL
+    assert google.gate.paused("link") and page.call_count == 1 and not fallback_page.called
+    assert logs[0]["asked"] == f"GET /rss/articles/{ARTICLE_ID}"  # What was asked, not where the refusal led
+    assert await mock_redis.get(f"{RESOLVED_URL_PREFIX}{GOOGLE_URL}") is None
+
+
+@respx.mock
+@pytest.mark.parametrize("page_url", ["https://news.google.com/articles/CBMiTestArticle123",
+                                      "https://consent.google.com/m?continue=https://news.google.com/x"])
+async def test_a_page_of_googles_is_not_kept_as_the_publishers_link(mock_redis, page_url):
+    """Kept for 24 h, it would show Google's link all day without the resolver trying again."""
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(302, headers={"Location": page_url}))
+    respx.get(page_url).mock(return_value=httpx.Response(200, text="<html></html>"))
+    async with httpx.AsyncClient() as client:
+        assert await resolve_link(client, mock_redis, GOOGLE_URL) == GOOGLE_URL
+    assert await mock_redis.get(f"{RESOLVED_URL_PREFIX}{GOOGLE_URL}") is None
+
+
+@respx.mock
+@pytest.mark.parametrize("answer", [5, "/relative", "https://news.google.com/articles/x"])
+async def test_an_answer_that_is_not_a_publishers_link_is_not_kept(mock_redis, answer):
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(200, text=PAGE_WITH_PAYLOAD))
+    respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(answer)))
+    async with httpx.AsyncClient() as client:
+        assert await resolve_link(client, mock_redis, GOOGLE_URL) == GOOGLE_URL
+    assert await mock_redis.get(f"{RESOLVED_URL_PREFIX}{GOOGLE_URL}") is None
+
+
+@respx.mock
+async def test_a_publishers_link_that_names_google_news_is_the_publishers(mock_redis):
+    tagged = PUBLISHER_URL + "?utm_source=news.google.com"
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(302, headers={"Location": tagged}))
+    publisher = respx.get(tagged).mock(return_value=httpx.Response(403))
+    async with httpx.AsyncClient() as client:
+        assert await resolve_link(client, mock_redis, GOOGLE_URL) == tagged
+    assert publisher.call_count == 1 and len(respx.calls) == 2
+
+
+@respx.mock
+async def test_the_fallback_reads_the_page_already_opened(mock_redis, monkeypatch):
+    """One request to Google fewer, and its question goes through the connection that opened the page."""
+    monkeypatch.setattr(google, "gate", google.Gate([GoogleRoute(), GoogleRoute(proxy="http://google-egress:4750")]))
+    await google.gate.turn("feed")  # The direct connection's turn: the link goes through the other
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(200, text=PAGE_WITH_SIGNATURE))
+    again = respx.get(ARTICLE_PAGE)
+    batch = respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(PUBLISHER_URL)))
+    async with httpx.AsyncClient() as client:
+        assert await resolve_link(client, mock_redis, GOOGLE_URL) == PUBLISHER_URL
+    assert not again.called and len(respx.calls) == 2
+    assert batch.calls.last.request.extensions["route"].name == "google-egress"
+
+
+@respx.mock
+async def test_a_page_the_custom_resolver_cannot_read_is_not_opened_again(mock_redis):
+    """Asking Google again would bring the same page; the fallback gets its turn on it at once."""
+    unreadable = PAGE_WITH_SIGNATURE.replace("<c-wiz>", '<c-wiz data-p="not json">')
+    page = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(200, text=unreadable))
+    respx.post(BATCH_URL).mock(return_value=httpx.Response(200, text=batch_response(PUBLISHER_URL)))
+    async with httpx.AsyncClient() as client:
+        assert await resolve_link(client, mock_redis, GOOGLE_URL) == PUBLISHER_URL
+    assert page.call_count == 1 and len(respx.calls) == 2
+
 
 @respx.mock
 async def test_a_publisher_refusing_the_redirect_still_gives_its_url(mock_redis):

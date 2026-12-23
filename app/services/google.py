@@ -9,8 +9,8 @@ resolves (services/links), goes through one gate (`gate`):
 - one pace on each: any two requests GOOGLE_GAP_SECONDS to GOOGLE_GAP_MAX_SECONDS apart, drawn at random
   (a person's clicks aren't a clock's ticks), feeds and links taking turns;
 - one pause on each: a 429/503 to a feed or a link pauses everything through that connection
-  (Retry-After, or 10 min doubling, at most GOOGLE_PAUSE_MAX_SECONDS: 1 h; its strikes forgotten only after
-  that long without a refusal); kept in Redis for a restart. A connection that fails (its proxy down) is
+  (Retry-After, or 10 min doubling, at most GOOGLE_PAUSE_MAX_SECONDS: 10 min, so every pause is that long);
+  kept in Redis for a restart. A connection that fails (its proxy down) is
   set aside for SET_ASIDE_SECONDS while another is open;
 - one identity: what Chrome sends (the headers here; its TLS and HTTP/2, services/chrome_transport.py,
   the same Chrome version), and on each connection its own Google cookies (one visitor per address),
@@ -55,6 +55,11 @@ def is_google_link(url: str) -> bool:
         return httpx.URL(url).host == HOST
     except httpx.InvalidURL:
         return False
+
+
+def is_googles_page(url: httpx.URL) -> bool:
+    """Whether a page a Google News address led to is Google's own (its article page, a consent page, a refusal), not the publisher's."""
+    return url.host in (HOST, "consent.google.com") or (url.host == "www.google.com" and url.path.startswith("/sorry"))
 
 
 class Route:
@@ -163,7 +168,7 @@ class Gate:
         Notes Google's answer. True if it refused (429/503), pausing everything sent through that connection.
         An answer from elsewhere (a publisher a link led to) isn't Google's and counts for nothing.
         """
-        if response.url.host != HOST:
+        if not is_googles_page(response.url):
             return False
         route = response.request.extensions.get("route") or self.routes[0]
         if response.status_code in (429, 503):
@@ -173,10 +178,11 @@ class Gate:
                 self.counts["pauses"] += 1
                 self.counts["paused_minutes"] += round(seconds / 60)
                 route.counts["pauses"] += 1
+            asked = (response.history or [response])[0].request  # Not the page a refusal redirected to
             into_cycle = None if self.cycle_started is None else round(time.monotonic() - self.cycle_started)
             logger.warning("Google asked us to slow down, pausing what goes through that connection",
                            status=response.status_code, seconds=round(seconds), connection=route.name,
-                           asked=f"{response.request.method} {response.request.url.path[:60]}",
+                           asked=f"{asked.method} {asked.url.path[:60]}",
                            into_cycle=into_cycle, answers_before=route.answers, **about)
             route.answers = 0
             return True

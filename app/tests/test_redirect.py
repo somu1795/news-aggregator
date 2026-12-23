@@ -81,7 +81,7 @@ async def test_resolve_standard_redirect(mock_redis, http_client):
         return_value=httpx.Response(200)
     )
 
-    result = await resolve_redirect(http_client, mock_redis, google_url)
+    result, _ = await resolve_redirect(http_client, mock_redis, google_url)
     assert result == final_url
 
     # Verify it was cached in Redis
@@ -97,7 +97,7 @@ async def test_resolve_cached_url(mock_redis, http_client):
 
     await mock_redis.set(f"{RESOLVED_URL_PREFIX}{original_url}", cached_url, ex=RESOLVED_URL_TTL)
 
-    result = await resolve_redirect(http_client, mock_redis, original_url)
+    result, _ = await resolve_redirect(http_client, mock_redis, original_url)
     assert result == cached_url
     # No HTTP calls should have been made
     assert not respx.calls
@@ -132,13 +132,13 @@ async def test_resolve_batchexecute(mock_redis, http_client):
         return_value=httpx.Response(200, text=batch_response_text)
     )
 
-    result = await resolve_redirect(http_client, mock_redis, google_url)
+    result, _ = await resolve_redirect(http_client, mock_redis, google_url)
     assert result == article_url
 
 
 @respx.mock
 async def test_resolve_no_cwiz_element_fallback(mock_redis, http_client):
-    """Falls back to Google landing URL when c-wiz element is missing."""
+    """The original URL is kept, and the page handed on for the fallback, when the c-wiz element is missing."""
     google_url = "https://news.google.com/rss/articles/nocwiz-101"
     landing_url = "https://news.google.com/articles/nocwiz-101"
 
@@ -149,9 +149,9 @@ async def test_resolve_no_cwiz_element_fallback(mock_redis, http_client):
         return_value=httpx.Response(200, text="<html><body>No c-wiz here</body></html>")
     )
 
-    result = await resolve_redirect(http_client, mock_redis, google_url)
-    # Should fall back to the Google landing page URL
-    assert result == landing_url
+    result, page = await resolve_redirect(http_client, mock_redis, google_url)
+    assert result == google_url
+    assert str(page.url) == landing_url
 
 
 @respx.mock
@@ -176,7 +176,7 @@ async def test_resolve_batchexecute_parse_failure(mock_redis, http_client):
         return_value=httpx.Response(200, text="garbage response")
     )
 
-    result = await resolve_redirect(http_client, mock_redis, google_url)
+    result, _ = await resolve_redirect(http_client, mock_redis, google_url)
     # Should fall back to original URL since parsing failed
     assert result == google_url
 
@@ -196,7 +196,7 @@ async def test_resolve_retry_on_transient_error(mock_redis, http_client):
         return_value=httpx.Response(200)
     )
 
-    result = await resolve_redirect(http_client, mock_redis, google_url)
+    result, _ = await resolve_redirect(http_client, mock_redis, google_url)
     assert result == final_url
     assert len(respx.calls) == 3
 
@@ -208,7 +208,7 @@ async def test_resolve_all_retries_exhausted(mock_redis, http_client):
 
     respx.get(google_url).mock(side_effect=httpx.ConnectError("Connection refused"))
 
-    result = await resolve_redirect(http_client, mock_redis, google_url)
+    result, _ = await resolve_redirect(http_client, mock_redis, google_url)
     # Should return the original URL as final fallback
     assert result == google_url
 
@@ -223,7 +223,7 @@ async def test_resolve_redis_cache_failure_non_fatal(http_client):
 
     with respx.mock:
         respx.get(url).mock(return_value=httpx.Response(200, request=httpx.Request("GET", url)))
-        result = await resolve_redirect(http_client, broken_redis, url)
+        result, _ = await resolve_redirect(http_client, broken_redis, url)
 
     # Should still return a result even though Redis is broken
     assert result == url

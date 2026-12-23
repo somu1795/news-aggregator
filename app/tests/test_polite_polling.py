@@ -239,6 +239,8 @@ GOOGLE_FEED = "https://news.google.com/rss/x"
 
 def test_a_google_connection_refused_within_the_hour_after_its_pause_keeps_doubling(monkeypatch):
     """Google answered a few dozen requests after each 10-min pause, then refused again (Dec 14-16, 2026): those answers don't forgive it."""
+    monkeypatch.setattr(settings, "GOOGLE_PAUSE_MAX_SECONDS", 3600)  # Above the first pause, so there's room to double
+    monkeypatch.setattr(google, "gate", google.Gate())
     refused = httpx.Response(429, request=httpx.Request("GET", GOOGLE_FEED))
     answered = httpx.Response(200, request=httpx.Request("GET", GOOGLE_FEED))
     limits = google.gate.routes[0].limits
