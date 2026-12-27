@@ -206,6 +206,9 @@ services:
       test: ["CMD-SHELL", "curl -fsS -m 25 \"http://127.0.0.1:$${PORT}/health\" || kill 1"]
       interval: 15m
       timeout: 30s
+      # The first check once a new container has its database: the image's own, 5 s after the start, would kill it over and over
+      start_period: 5m
+      start_interval: 5m
     restart: unless-stopped
 
   # The browser's only way out: an HTTP(S) proxy (Smokescreen) that connects to public
