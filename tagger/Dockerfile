@@ -11,8 +11,8 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Intel NPU driver (user space only; the kernel driver intel_vpu is the host's)
-ADD --checksum=sha256:1efcd4b60c22abee751d8f2705962cbcc2a569de45c7e0e670cf08afbfcdc1d2 \
-    https://github.com/intel/linux-npu-driver/releases/download/v1.38.0/linux-npu-driver-v1.38.0.20260910-34487311128-ubuntu2404.tar.gz \
+ADD --checksum=sha256:884a461b152281f259cd6759a8ae17a77968712b939543607360ec562d4741fc \
+    https://github.com/intel/linux-npu-driver/releases/download/v1.39.1/linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz \
     /tmp/npu-driver.tar.gz
 RUN mkdir /tmp/npu-driver && tar xzf /tmp/npu-driver.tar.gz -C /tmp/npu-driver && \
     apt-get update && \
