@@ -44,7 +44,7 @@ STORY_CANDIDATES_MAX = 2000  # Per grouping: the most important unsure pairs
 # mostly coverage of one saga (a coach's ban and a match preview built on it).
 SUMMARY_CANDIDATE_THRESHOLD = float(os.environ.get("SUMMARY_CANDIDATE_THRESHOLD", "0.90"))
 CANDIDATE_TTL_SECONDS = 86400  # Not seen in a grouping for this long: no longer on the page, dropped
-VERDICT_TTL_SECONDS = 30 * 86400  # Headlines don't come back after a month
+VERDICT_TTL_SECONDS = 10 * 86400  # As long as a headline can be on a tab (a week: topics.yaml max_age_hours), and a margin
 # A headline joins a story through any of its headlines first seen up to this long before it...
 STORY_WINDOW_SECONDS = 3 * 86400
 # ...if the story's first headline is at most this old: an older story is closed, so a daily series

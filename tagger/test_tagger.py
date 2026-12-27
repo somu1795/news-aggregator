@@ -273,6 +273,16 @@ def test_stories_are_given_in_order_of_arrival_to_a_database_from_before_them(ta
     assert tagger.assign_all() == 0
 
 
+def test_verdicts_are_kept_as_long_as_a_headline_can_be_on_a_tab(tagger):
+    """A week, and a margin: 769,000 of a month's were a third of the database (Dec 2026)."""
+    pairs = [("on a tab", "since last week"), ("long gone", "from every tab")]
+    tagger.store_verdicts([tagger_module.Verdict(a=a, b=b, same=False) for a, b in pairs])
+    tagger.db.execute("UPDATE story_verdicts SET decided = ? WHERE a = 'on a tab' OR b = 'on a tab'", (time.time() - 9 * 86400,))
+    tagger.db.execute("UPDATE story_verdicts SET decided = ? WHERE a = 'long gone' OR b = 'long gone'", (time.time() - 11 * 86400,))
+    tagger.group([Item(title="minister resigns over budget vote")])
+    assert tagger.db.execute("SELECT a, b FROM story_verdicts").fetchall() == [("on a tab", "since last week")]
+
+
 def test_stories_stores_no_pairs_for_the_judge(tagger, monkeypatch):
     monkeypatch.setattr(stories_module, "STORY_THRESHOLD", 0.9)
     monkeypatch.setattr(stories_module, "STORY_CANDIDATE_THRESHOLD", 0.6)

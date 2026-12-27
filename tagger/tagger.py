@@ -77,7 +77,7 @@ RETRAIN_INTERVAL_HOURS = float(os.environ.get("RETRAIN_INTERVAL_HOURS", "168"))
 # 384 numbers; older news can weigh it towards last quarter's), so revisit it with a current eval set.
 TRAIN_MAX_ROWS = int(os.environ.get("TRAIN_MAX_ROWS", "100000"))
 # Headlines first seen longer ago are dropped (but the seed's). Grouping looks back 3 days, verdicts
-# last 30, and training takes the newest 100,000 labelled ones (~18 days); a headline seen again later
+# last 10, and training takes the newest 100,000 labelled ones (~18 days); a headline seen again later
 # is stored afresh. Without it the database grows ~25 MB a day (653 MB after 27 days).
 RETENTION_DAYS = float(os.environ.get("RETENTION_DAYS", "35"))
 BUNDLED = Path(__file__).parent / "data"
