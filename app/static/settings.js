@@ -39,12 +39,17 @@
         applyTheme(read("retroTheme"));
 
         // archive.ph/newest/<url> opens the latest snapshot directly (or archive.today's
-        // search page if there is none). 12ft.io was removed: the service is shut down.
+        // search page if there is none); unwall.app/<url without https://> opens the article in its
+        // reader, for the sites it supports. 12ft.io was removed: the service is shut down.
+        function hostsIn(id) { return JSON.parse(document.getElementById(id).textContent); }
         var BYPASS_SERVICES = [
-            { id: "none", name: "off", prefix: null },
-            { id: "archive", name: "archive", prefix: "https://archive.ph/newest/" }
+            { id: "none", name: "off", hosts: [] },
+            { id: "archive", name: "archive", hosts: hostsIn("paywalled-data"),
+                via: function (href) { return "https://archive.ph/newest/" + href; } },
+            { id: "unwall", name: "unwall", hosts: hostsIn("unwall-data"),
+                via: function (href) { return "https://unwall.app/" + href.replace(/^https?:\/\//i, ""); } }
         ];
-        // Paywall bypass for links to paywalled sites (retro.js's PAYWALLED), off by default
+        // Paywall bypass for links to paywalled sites (each service's hosts, from site.yaml), off by default
         var bypass = read("bypassService") || "none";
         if (!BYPASS_SERVICES.some(function (s) { return s.id === bypass; })) bypass = "none";  // e.g. a saved "12ft"
         function bypassService() {

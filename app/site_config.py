@@ -25,6 +25,7 @@ class Site(BaseModel):
     name: str
     description: str
     paywalled_hosts: List[str] = []  # And their subdomains
+    unwall_hosts: List[str] = []  # More of them, which only the page's unwall.app bypass opens
     prompts: Prompts
 
     def is_paywalled(self, host: str) -> bool:

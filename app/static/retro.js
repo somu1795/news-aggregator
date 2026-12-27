@@ -12,7 +12,6 @@
     if (!VIEWS.some(function (v) { return v.id === HOME_VIEW; })) HOME_VIEW = DEFAULT_VIEW;
     var STALE_MS = 60000;  // Re-fetch a cached view in the background after this long
 
-    var PAYWALLED = JSON.parse(document.getElementById("paywalled-data").textContent);
     var SITE_NAME = document.title;  // site.yaml name, set by the server
     // text.js
     var ago = PageText.ago, cleanTitle = PageText.cleanTitle, highlighted = PageText.highlighted,
@@ -109,9 +108,6 @@
     }
 
     // --- Helpers ---
-    function isPaywalled(host) {
-        return PAYWALLED.some(function (d) { return host === d || host.endsWith("." + d); });
-    }
     function link(href, text, className) {
         var a = document.createElement("a");
         a.href = href;
@@ -392,7 +388,8 @@
     // A paywalled site's link through the bypass service, when one is chosen (shown as "via <service>"
     // beside the headline, which keeps the site's own link); otherwise the link itself
     function viaBypass(href, service) {
-        return service.prefix && isPaywalled(hostOf(href)) ? service.prefix + href : href;
+        var host = hostOf(href);
+        return service.hosts.some(function (d) { return host === d || host.endsWith("." + d); }) ? service.via(href) : href;
     }
 
     function appendPart(line, node) {  // " · " and the next part of a line

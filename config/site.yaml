@@ -4,6 +4,10 @@
 #   description      for search engines and the installed app
 #   paywalled_hosts  sites behind a paywall (and their subdomains): the page can open them via an
 #                    archive ("bypass"), and summaries are read from an archive copy
+#   unwall_hosts     more paywalled sites, which only the page's unwall.app bypass opens (it opens
+#                    paywalled_hosts too): on its list of supported sites (Dec 27, 2026), with
+#                    articles marked as paid or known to need a subscription. Summaries read them like
+#                    any site: a browser gets past many of these paywalls
 name: news.txt
 description: >-
   Headlines from Asia, Europe, the Americas, Africa and Oceania, plus science and Hacker News.
@@ -21,3 +25,104 @@ paywalled_hosts:
 - thetimes.co.uk
 - theatlantic.com
 - wired.com
+unwall_hosts:
+- adelaidenow.com.au
+- afr.com
+- asia.nikkei.com
+- autosport.com
+- barrons.com
+- belfasttelegraph.co.uk
+- billboard.com
+- bizjournals.com
+- bostonglobe.com
+- bostonherald.com
+- brisbanetimes.com.au
+- business-standard.com
+- businessdailyafrica.com
+- cairnspost.com.au
+- calgaryherald.com
+- canberratimes.com.au
+- cen.acs.org
+- chicagotribune.com
+- cnn.com
+- codesports.com.au
+- couriermail.com.au
+- crikey.com.au
+- dailytelegraph.com.au
+- deadline.com
+- denverpost.com
+- detroitnews.com
+- edmontonjournal.com
+- forbes.com
+- foreignaffairs.com
+- foreignpolicy.com
+- fortune.com
+- geelongadvertiser.com.au
+- goldcoastbulletin.com.au
+- haaretz.com
+- heraldsun.com.au
+- houstonchronicle.com
+- independent.ie
+- inquirer.com
+- irishexaminer.com
+- irishnews.com
+- irishtimes.com
+- japantimes.co.jp
+- latimes.com
+- lemonde.fr
+- livescience.com
+- marketwatch.com
+- mercurynews.com
+- miamiherald.com
+- nation.africa
+- nationalpost.com
+- newscientist.com
+- newsday.com
+- newstatesman.com
+- newsweek.com
+- newyorker.com
+- ntnews.com.au
+- observer.co.uk
+- ottawacitizen.com
+- radiotimes.com
+- rollingstone.com
+- scientificamerican.com
+- scmp.com
+- scotsman.com
+- seattletimes.com
+- sfchronicle.com
+- sfstandard.com
+- slate.com
+- smh.com.au
+- spectator.com
+- startribune.com
+- statnews.com
+- stltoday.com
+- tampabay.com
+- technologyreview.com
+- telecompaper.com
+- telegraph.co.uk
+- theage.com.au
+- theaustralian.com.au
+- thechronicle.com.au
+- thedailybeast.com
+- theglobeandmail.com
+- thehindu.com
+- theinformation.com
+- thejakartapost.com
+- themercury.com.au
+- thepost.co.nz
+- thepress.co.nz
+- thesaturdaypaper.com.au
+- thespec.com
+- thestar.com
+- thetimes.com
+- theverge.com
+- townandcountrymag.com
+- townsvillebulletin.com.au
+- vancouversun.com
+- waikatotimes.co.nz
+- watoday.com.au
+- winnipegfreepress.com
+- wwd.com
+- yorkshirepost.co.uk

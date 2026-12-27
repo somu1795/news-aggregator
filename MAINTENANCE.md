@@ -34,6 +34,7 @@ What in this project is written by hand and ages, how often to look at it, and a
 | The news and topic feeds | `config/sources.yaml` | Failing fetches (checklist step 3), a feed whose content changed (e.g. an outlet turned into an events guide), new outlets worth adding (TODO.md) |
 | Browser identity sent with requests | `app/config.py` `BROWSER_USER_AGENT` | The update check reports it when it's more than two Chrome versions behind |
 | Paywalled sites | `config/site.yaml` `paywalled_hosts` | Summaries failing for a site that added a paywall |
+| Sites unwall.app opens | `config/site.yaml` `unwall_hosts` | "via unwall" links that don't open; its list of supported sites, on unwall.app |
 | The browsers' ad and tracker block list | `smokescreen/filter/acl.yaml`: run `scripts/update-blocklist.py`, then `docker compose restart browser-egress-filtered` | Ad networks change domains; sites that break without a blocked domain are retried with it on their own (`docker compose logs summarizer \| grep 'whole page'`) |
 | Bot-check signals | `app/services/summaries/reading.py` `BLOCKING_STATUSES`, `BOT_CHECK_HEADERS` | Many unreadable articles from one site with a new status or header |
 
@@ -62,6 +63,7 @@ What in this project is written by hand and ages, how often to look at it, and a
 | --- | --- | --- |
 | Google link resolution | `app/services/links/google_news.py` | The refresher logs `falling back` warnings (`docker compose logs refresher \| grep 'falling back'`), or headlines link to `news.google.com` |
 | archive.ph | `app/services/summaries/reading.py` `ARCHIVE`, the page's bypass option | Archive reads fail, the bypass links stop opening |
+| unwall.app | the page's bypass option (`app/static/settings.js`) | The "via unwall" links stop opening. It refuses automated requests: check in a browser |
 | Site icon service (DuckDuckGo) | `app/config.py` `ICON_SOURCE_URL` | Icons stop appearing |
 | Summary and same-story prompts | `config/prompts.yaml` | Summaries get worse, or the model changes |
 | Tagger thresholds (topic 0.9, uplifting 0.8, grouping 0.92) | `tagger/classifier.py`, `tagger/stories.py` | Topic tabs or grouping visibly worse |

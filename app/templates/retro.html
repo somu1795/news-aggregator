@@ -110,6 +110,7 @@
     </footer>
 
     <script id="paywalled-data" type="application/json">{{ site.paywalled_hosts | tojson }}</script>
+    <script id="unwall-data" type="application/json">{{ (site.paywalled_hosts + site.unwall_hosts) | tojson }}</script>
     <script id="moon-data" type="application/json">{{ moon | tojson }}</script>
 </body>
 </html>
