@@ -77,10 +77,10 @@ regions:
       weight: 0.03
     - name: VnExpress International
       url: https://e.vnexpress.net/rss/news.rss
-      weight: 0.03
+      weight: 0.04
     - name: Bangkok Post
       url: https://www.bangkokpost.com/rss/data/topstories.xml
-      weight: 0.02
+      weight: 0.03
     - name: Rappler
       url: https://www.rappler.com/feed/
       weight: 0.02
@@ -104,9 +104,6 @@ regions:
       weight: 0.03
     - name: Turkish Minute
       url: https://www.turkishminute.com/feed/
-      weight: 0.02
-    - name: Laotian Times
-      url: https://laotiantimes.com/feed/
       weight: 0.02
     topic_sources:
     - name: Google News India Technology
@@ -183,8 +180,8 @@ regions:
       url: https://news.google.com/rss/topics/CAAqJQgKIh9DQkFTRVFvSUwyMHZNRE55ZERrU0JXVnVMVWxGS0FBUAE?hl=en-IE&gl=IE&ceid=IE:en
       weight: 0.06
       label: other
-    - name: Politico Europe
-      url: https://www.politico.eu/feed/
+    - name: Politico Europe  # From Google News (its English articles): its own feed answers a bot check since Dec 23, 2026
+      url: https://news.google.com/rss/search?q=site:politico.eu/article+when:2d&hl=en-GB&gl=GB&ceid=GB:en
       weight: 0.09
     - name: BBC Europe
       url: https://feeds.bbci.co.uk/news/world/europe/rss.xml

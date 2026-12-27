@@ -20,6 +20,7 @@ topics:
   label: Science
 - id: nature
   label: Nature
+  max_age_hours: 168  # Its feeds publish slowly: at 48 hours its tabs held 5 to 18 stories
   feed_only: true
 - id: culture
   label: Culture
