@@ -12,7 +12,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COMPOSE_FILE="${SCRIPT_DIR}/docker-compose.yml"
 PROJECT_NAME="news-aggregator"
 STOP_TIMEOUT="${STOP_TIMEOUT:-30}"   # Seconds to wait before force-killing
 
@@ -43,10 +42,10 @@ detect_compose() {
 
 detect_compose
 
-cd "${SCRIPT_DIR}"
+cd "${SCRIPT_DIR}"  # Where compose finds docker-compose.yml, and this host's docker-compose.override.yml if it has one
 
 # Check if anything is running for this project
-RUNNING=$(${COMPOSE_CMD} -f "${COMPOSE_FILE}" ps -q 2>/dev/null || true)
+RUNNING=$(${COMPOSE_CMD} ps -q 2>/dev/null || true)
 
 if [ -z "${RUNNING}" ]; then
     log "No containers are running for project '${PROJECT_NAME}'. Nothing to do."
@@ -57,13 +56,13 @@ RUNNING_COUNT=$(echo "${RUNNING}" | wc -l | tr -d ' ')
 log "Stopping ${RUNNING_COUNT} container(s) (timeout: ${STOP_TIMEOUT}s)..."
 
 # Attempt graceful shutdown
-if ${COMPOSE_CMD} -f "${COMPOSE_FILE}" down --timeout "${STOP_TIMEOUT}" --remove-orphans 2>&1; then
+if ${COMPOSE_CMD} down --timeout "${STOP_TIMEOUT}" --remove-orphans 2>&1; then
     log "All containers stopped and removed successfully."
 else
     warn "Graceful shutdown returned an error. Checking for stuck containers..."
 
     # Force-kill anything still running
-    STUCK=$(${COMPOSE_CMD} -f "${COMPOSE_FILE}" ps -q 2>/dev/null || true)
+    STUCK=$(${COMPOSE_CMD} ps -q 2>/dev/null || true)
     if [ -n "${STUCK}" ]; then
         warn "Force-killing stuck containers..."
         echo "${STUCK}" | xargs -r docker rm -f 2>/dev/null || true
@@ -72,11 +71,11 @@ else
 fi
 
 # Final verification
-REMAINING=$(${COMPOSE_CMD} -f "${COMPOSE_FILE}" ps -q 2>/dev/null || true)
+REMAINING=$(${COMPOSE_CMD} ps -q 2>/dev/null || true)
 if [ -z "${REMAINING}" ]; then
     log "✓ All containers are stopped."
 else
     err "✗ Some containers are still running:"
-    ${COMPOSE_CMD} -f "${COMPOSE_FILE}" ps
+    ${COMPOSE_CMD} ps
     exit 1
 fi

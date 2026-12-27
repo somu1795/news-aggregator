@@ -178,7 +178,7 @@ services:
   # its own downloads (a GeoIP database, at start) through browser-egress.
   browser2:
     <<: *hardened
-    image: ghcr.io/thephaseless/byparr:3.0.4
+    image: ghcr.io/thephaseless/byparr:3.1.1
     environment:
       - PROXY_SERVER=http://browser-egress:4750
       - HTTPS_PROXY=http://browser-egress:4750
@@ -188,8 +188,8 @@ services:
       - BROWSER_LOCALE=en-US
       - BROWSER_TIMEZONE=${BROWSER_TIMEZONE:-UTC}
     networks: [browser]
-    volumes:
-      - browser2_cache:/cache  # The GeoIP database, kept across restarts
+    # No volume on /cache: the image keeps its browser there, and a volume filled by an older image hides a newer one's.
+    # A new container downloads its GeoIP database (under a minute)
     tmpfs:
       - /tmp:size=256m  # Its many temporary files stay in memory (counted in the limit)
     shm_size: 512m
@@ -410,7 +410,6 @@ networks:
 
 volumes:
   archive_data:
-  browser2_cache:
   tagger_data:
   heatmap_data:
   heatmap_public:

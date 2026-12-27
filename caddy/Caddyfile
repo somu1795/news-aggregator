@@ -94,7 +94,9 @@
 		# Actively check the health of backend containers and stop sending
 		# traffic to unhealthy ones.
 		health_uri      /health
-		health_interval 10s
+		health_interval 5s
+		# While none is healthy (the app restarting, at a deploy: ~10 s), requests wait for one instead of failing
+		lb_try_duration 20s
 		health_headers {
 			Host "localhost"
 		}

@@ -25,13 +25,12 @@ STOP_TIMEOUT="${STOP_TIMEOUT:-30}"
 
 # --- Parse Arguments --------------------------------------------------------
 
-BUILD_FLAG="--build"
 NO_BUILD=false
 FORCE_BUILD=false
 
 for arg in "$@"; do
     case "${arg}" in
-        --no-build)  NO_BUILD=true;  BUILD_FLAG="" ;;
+        --no-build)  NO_BUILD=true ;;
         --force)     FORCE_BUILD=true ;;
         -h|--help)
             echo "Usage: $0 [--no-build] [--force]"
@@ -122,17 +121,17 @@ preflight() {
 # --- Main -------------------------------------------------------------------
 
 detect_compose
-cd "${SCRIPT_DIR}"
+cd "${SCRIPT_DIR}"  # Where compose finds docker-compose.yml, and this host's docker-compose.override.yml if it has one
 preflight
 
 # Stop any already-running containers (idempotent restart)
-RUNNING=$(${COMPOSE_CMD} -f "${COMPOSE_FILE}" ps -q 2>/dev/null || true)
+RUNNING=$(${COMPOSE_CMD} ps -q 2>/dev/null || true)
 if [ -n "${RUNNING}" ]; then
     log "Existing containers detected. Stopping them first..."
     if [ -x "${SCRIPT_DIR}/stop.sh" ]; then
         "${SCRIPT_DIR}/stop.sh"
     else
-        ${COMPOSE_CMD} -f "${COMPOSE_FILE}" down --timeout "${STOP_TIMEOUT}" --remove-orphans 2>/dev/null || true
+        ${COMPOSE_CMD} down --timeout "${STOP_TIMEOUT}" --remove-orphans 2>/dev/null || true
     fi
 fi
 
@@ -140,16 +139,16 @@ fi
 if [ "${NO_BUILD}" = false ]; then
     if [ "${FORCE_BUILD}" = true ]; then
         log "Building images (forced, no cache)..."
-        ${COMPOSE_CMD} -f "${COMPOSE_FILE}" build --no-cache --pull
+        ${COMPOSE_CMD} build --no-cache --pull
     else
         log "Building images..."
-        ${COMPOSE_CMD} -f "${COMPOSE_FILE}" build
+        ${COMPOSE_CMD} build
     fi
 fi
 
 # Start
 log "Starting services..."
-${COMPOSE_CMD} -f "${COMPOSE_FILE}" up -d ${BUILD_FLAG:+}
+${COMPOSE_CMD} up -d
 
 # Wait for health checks
 log "Waiting for services to become healthy (timeout: ${HEALTH_TIMEOUT}s)..."
@@ -160,40 +159,40 @@ ALL_HEALTHY=false
 
 while [ "${ELAPSED}" -lt "${HEALTH_TIMEOUT}" ]; do
     # Parse health from plain-text output (works across all compose versions)
-    PS_OUTPUT=$(${COMPOSE_CMD} -f "${COMPOSE_FILE}" ps 2>/dev/null || true)
-    HEALTHY_COUNT=$(echo "${PS_OUTPUT}" | grep -c "(healthy)" || true)
+    PS_OUTPUT=$(${COMPOSE_CMD} ps 2>/dev/null || true)
+    HEALTHY_COUNT=$(${COMPOSE_CMD} ps app redis 2>/dev/null | grep -c "(healthy)" || true)
 
     # Check for any exited/restarting containers (early failure detection)
     FAILED=$(echo "${PS_OUTPUT}" | grep -cE "Exited|Restarting" || true)
     if [ "${FAILED}" -gt 0 ]; then
         err "One or more containers have exited or are restarting:"
-        ${COMPOSE_CMD} -f "${COMPOSE_FILE}" ps
+        ${COMPOSE_CMD} ps
         echo ""
         err "Logs from failed containers:"
-        ${COMPOSE_CMD} -f "${COMPOSE_FILE}" logs --tail 30
+        ${COMPOSE_CMD} logs --tail 30
         exit 1
     fi
 
-    # app + redis = 2 services with healthchecks
+    # The two the site needs: the others may take minutes (the tagger's first start) and it runs without them
     if [ "${HEALTHY_COUNT}" -ge 2 ]; then
         ALL_HEALTHY=true
         break
     fi
 
-    info "  ${HEALTHY_COUNT} service(s) healthy... (${ELAPSED}s elapsed)"
+    info "  ${HEALTHY_COUNT} of app and redis healthy... (${ELAPSED}s elapsed)"
     sleep "${INTERVAL}"
     ELAPSED=$((ELAPSED + INTERVAL))
 done
 
 echo ""
 if [ "${ALL_HEALTHY}" = true ]; then
-    log "✓ All services are up and healthy!"
+    log "✓ The site is up and healthy!"
 else
     warn "Health check timeout reached. Some services may still be starting."
 fi
 
 # Show final status
-${COMPOSE_CMD} -f "${COMPOSE_FILE}" ps
+${COMPOSE_CMD} ps
 echo ""
 
 # Show access info
