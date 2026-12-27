@@ -36,7 +36,7 @@ def test_icon_host():
 
 @respx.mock
 async def test_caches_each_domain_once_and_marks_missing_ones(mock_redis):
-    good = respx.get(source("bbc.co.uk")).mock(return_value=httpx.Response(200, content=PNG, headers={"content-type": "image/png"}))
+    good = respx.get(source("bbc.co.uk")).mock(return_value=httpx.Response(200, content=picture(16), headers={"content-type": "image/png"}))
     respx.get(source("unknown.example")).mock(return_value=httpx.Response(404, content=PNG, headers={"content-type": "image/png"}))
     links = ["https://www.bbc.co.uk/a", "https://bbc.co.uk/b", "https://unknown.example/c"]
 
@@ -123,6 +123,35 @@ async def test_googles_copy_is_used_when_the_site_blocks_us(mock_redis, fake_dns
 
     assert json.loads(await mock_redis.get(icon_key("blocked.example")))["via"] == "google"
     assert await mock_redis.get(icon_key("nothing.example")) == ""  # No icon anywhere: none, retried after a day
+
+
+@respx.mock
+async def test_a_blank_icon_at_the_service_gives_way_to_the_sites_own(mock_redis, fake_dns):
+    """Times of India's there was 16x16 clear pixels: a gap before its headlines. White alone shows nothing on the page either."""
+    clear, white = (0, 0, 0, 0), (255, 255, 255, 255)
+    respx.get(source("clear.example")).mock(return_value=httpx.Response(
+        200, content=picture(16, fill=clear, bar=clear), headers={"content-type": "image/png"}))
+    respx.get("https://clear.example/").mock(return_value=httpx.Response(200, html="<html><head></head></html>"))
+    respx.get("https://clear.example/favicon.ico").mock(return_value=httpx.Response(200, content=picture(64)))
+    respx.get(source("white.example")).mock(return_value=httpx.Response(
+        200, content=picture(48, fill=clear, bar=white), headers={"content-type": "image/png"}))
+    respx.get("https://white.example/").mock(return_value=httpx.Response(200, html="<html><head></head></html>"))
+    respx.get("https://white.example/favicon.ico").mock(return_value=httpx.Response(200, content=picture(64, fill=clear, bar=white)))
+    respx.get(settings.ICON_FALLBACK_URL.format(host="white.example")).mock(return_value=httpx.Response(404))
+    respx.get(source("plain.example")).mock(return_value=httpx.Response(200, content=picture(16), headers={"content-type": "image/png"}))
+
+    async with httpx.AsyncClient() as client:
+        assert await cache_icons(client, mock_redis, [f"https://{name}.example/a" for name in ("clear", "white", "plain")]) == 2
+
+    assert json.loads(await mock_redis.get(icon_key("clear.example")))["via"] == "own"
+    assert await mock_redis.get(icon_key("white.example")) == ""  # Nothing better anywhere: no icon
+    assert json.loads(await mock_redis.get(icon_key("plain.example")))["via"] == "service"
+
+
+async def test_a_picture_we_cannot_read_is_left_to_the_browser():
+    """Too large for us to redraw, or in a format we don't read: not known to be blank."""
+    assert not await site_icons._is_blank(picture(3000, mode="RGB"))
+    assert not await site_icons._is_blank(b"not a picture")
 
 
 def test_thin_lines_survive_and_only_raster_pictures_are_read():

@@ -4,7 +4,7 @@ fetched by the refresher from an icon service and cached in Redis, then served
 by the app from our own domain, so visitors' browsers never contact the
 publishers or the icon service.
 
-For a website the icon service has none for, the refresher finds the
+For a website the icon service has none for, or a blank one, the refresher finds the
 website's own icon (the largest one its homepage declares, or /favicon.ico;
 Google's copy when those are missing or tiny) and stores it redrawn as
 pixel art (services/pixel_icons.py).
@@ -99,33 +99,40 @@ def _frame(candidates: List[bytes]) -> bytes:
     return b"".join(len(data).to_bytes(8, "big") + data for data in candidates)
 
 
-async def _draw(candidates: List[bytes]) -> Tuple[int, Optional[bytes]]:
+async def _ask_drawing_process(pictures: List[bytes], *question: str) -> bytes:
     """
-    (size, pixel-art SVG) of the best of the candidate pictures, drawn by a separate process;
-    (0, None) if none could be. If that process crashes, hangs or runs out of memory, only
-    this icon is lost. It gets none of the refresher's environment (Redis's password).
+    What the separate process that reads pictures answers (services/pixel_icons.py's main()); nothing if it crashes,
+    hangs or runs out of memory: only this icon is lost. It gets none of the refresher's environment (Redis's password).
     """
-    if not candidates:
-        return 0, None
     async with _DRAWING:
         process = await asyncio.create_subprocess_exec(
-            *DRAW_COMMAND, cwd=APP_DIR, env={}, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            *DRAW_COMMAND, *question, cwd=APP_DIR, env={}, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL)
         try:
-            out, _ = await asyncio.wait_for(process.communicate(_frame(candidates)), DRAW_TIMEOUT)
+            out, _ = await asyncio.wait_for(process.communicate(_frame(pictures)), DRAW_TIMEOUT)
         except TimeoutError:
             process.kill()
             await process.wait()
             logger.warning("Site icon drawing timed out")
-            return 0, None
+            return b""
         except BaseException:  # The icon step itself was cut off: never leave the process running
             process.kill()
             await process.wait()
             raise
-    size, _, svg = out.partition(b"\n")
-    if process.returncode != 0 or not size.isdigit() or not svg.startswith(b"<svg"):
+    return out if process.returncode == 0 else b""
+
+
+async def _draw(candidates: List[bytes]) -> Tuple[int, Optional[bytes]]:
+    """(size, pixel-art SVG) of the best of the candidate pictures; (0, None) if none could be drawn."""
+    size, _, svg = (await _ask_drawing_process(candidates) if candidates else b"").partition(b"\n")
+    if not size.isdigit() or not svg.startswith(b"<svg"):
         return 0, None
     return int(size), svg
+
+
+async def _is_blank(icon: bytes) -> bool:
+    """Whether an icon would only leave a gap: clear pixels, or white ones (Times of India's at the icon service, Dec 2026)."""
+    return await _ask_drawing_process([icon], "blank") == b"blank"
 
 
 async def _pixel_icon(client: httpx.AsyncClient, host: str) -> Optional[Tuple[bytes, str]]:
@@ -150,7 +157,7 @@ async def _fetch(client: httpx.AsyncClient, redis_client: aioredis.Redis, host: 
         usable = response.status_code == 200 and content_type.startswith("image/") and 0 < len(response.content) <= MAX_ICON_BYTES
     except httpx.HTTPError:
         usable = False
-    if usable:
+    if usable and not await _is_blank(response.content):
         data, via = response.content, "service"
     else:
         try:

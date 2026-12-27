@@ -102,6 +102,7 @@ class FeedPoller(HostLimits):
                 if response is None:  # Told to slow down while waiting to ask again
                     return state.items
                 if await self._slowed_down(host, response, source_name):
+                    state.error = f"HTTP {response.status_code}: asked to slow down"  # For the review, if it goes on for a day
                     return state.items
                 if response.status_code == 304:
                     state.answered()

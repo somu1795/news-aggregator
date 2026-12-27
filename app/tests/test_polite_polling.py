@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import time
 from email.utils import formatdate
 from types import SimpleNamespace
@@ -139,6 +140,39 @@ async def test_a_headline_dated_ahead_is_dated_when_first_seen_and_stays_so(poll
     assert await dated_at(seen + 4 * 3600, restarted) == first_seen
     dates["ahead"] = seen + 4 * 3600  # The outlet dates it anew, in the past by now
     assert (await dated_at(seen + 5 * 3600))["ahead"] == seen + 4 * 3600
+
+
+@respx.mock
+async def test_a_headline_without_a_date_keeps_the_time_it_was_first_seen(poller, mock_redis, monkeypatch):
+    seen, titles = int(time.time()), ["old"]
+    respx.get(FEED).mock(side_effect=lambda request: httpx.Response(200, content=re.sub(rb"<pubDate>.*?</pubDate>", b"", rss(*titles))))
+
+    async def dated_at(now, asked=poller):
+        monkeypatch.setattr(feed_state, "time", SimpleNamespace(monotonic=time.monotonic, time=lambda: now))
+        if FEED in asked.feeds:
+            asked.feeds[FEED].next_fetch = 0  # Due again now
+        async with httpx.AsyncClient() as client:
+            return {h["title"]: h["published"] for h in await asked.fetch(client, "Outlet", FEED)}
+
+    assert await dated_at(seen) == {"old": seen}
+    titles.append("new")
+    assert await dated_at(seen + 600) == {"old": seen, "new": seen + 600}
+    assert await feed_state.save(mock_redis, poller.feeds, [FEED])
+    restarted = FeedPoller()
+    await restarted.restore(mock_redis)
+    assert await dated_at(seen + 7200, restarted) == {"old": seen, "new": seen + 600}
+
+
+@pytest.mark.parametrize("retry_after", ["0", "Mon, 01 Jan 2024 00:00:00 GMT"])
+@respx.mock
+async def test_told_to_slow_down_for_no_time_at_all_a_host_is_paused_as_without_a_time(poller, retry_after):
+    """nature.com answered 503 with "Retry-After: 0" for days: asked again every cycle, with no reason in the review."""
+    respx.get(FEED).mock(return_value=httpx.Response(503, headers={"Retry-After": retry_after}))
+    async with httpx.AsyncClient() as client:
+        await poller.fetch(client, "Outlet", FEED)
+    left = poller.backoff["outlet.example"].until - poller_module.time.monotonic()
+    assert left == pytest.approx(settings.FEED_BACKOFF_SECONDS, abs=1)
+    assert "503" in poller.feeds[FEED].error
 
 
 def same_host_feeds(n):

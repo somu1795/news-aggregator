@@ -2,6 +2,10 @@
 
 import feedparser
 
+import calendar
+
+import pytest
+
 from services.feeds.parse import discussion_link, feed_text, parse
 
 
@@ -71,3 +75,26 @@ def test_a_google_news_item_keeps_its_publishers_website():
         <item><title>No source</title><link>https://pub.example/3</link></item>
         </channel></rss>"""
     assert [h.get("site") for h in parse(feed, "Google News India")] == ["thehindu.com", None, None]
+
+
+def test_an_item_dated_only_by_its_update_keeps_that_date():
+    """Science's and Nature's feeds give dc:date (feedparser's "updated") and no pubDate: they read as new at every fetch."""
+    feed = b"""<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/"
+        xmlns:dc="http://purl.org/dc/elements/1.1/"><item><title>Nautiluses make pearls</title><link>https://science.example/n</link>
+        <dc:date>2026-12-24\nT02:00:00\nZ</dc:date></item></rdf:RDF>"""
+    [headline] = parse(feed, "Science")
+    assert headline["published"] == calendar.timegm((2026, 12, 24, 2, 0, 0))
+
+
+@pytest.mark.parametrize("written, title", [
+    ("Visiting the <i>jikka</i>: a guide", "Visiting the jikka: a guide"),
+    ('How <span class="italic">The <em>Register</em></span> tests CPUs', "How The Register tests CPUs"),
+    ("Fish &amp; chips &#x27;til late", "Fish & chips 'til late"),
+    ("An ASCII pelican in a single <pre>", "An ASCII pelican in a single <pre>"),  # What it's about, not formatting
+    ("The <b> tag at 30", "The <b> tag at 30"),
+    ("AT&T buys R&D; shares up", "AT&T buys R&D; shares up"),
+])
+def test_a_title_is_plain_text(written, title):
+    item = f"<item><title><![CDATA[{written}]]></title><link>https://pub.example/a</link></item>"
+    [headline] = parse(f"<rss><channel>{item}</channel></rss>".encode(), "Outlet")
+    assert headline["title"] == title

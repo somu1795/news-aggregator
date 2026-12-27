@@ -66,7 +66,8 @@ def render(view: str, topic: Optional[str], snapshot: dict, site_name: str, site
         lines += [indent + line for line in title[1:]]
         meta = [source, (urlparse(link).hostname or "").removeprefix("www."), _age(fetched_at - item["published"])]
         if item.get("related"):
-            meta.append(f"+{len(item['related'])} sources")
+            others = len(item["related"])
+            meta.append(f"+{others} source{'' if others == 1 else 's'}")
         lines.append(indent + " · ".join(p for p in meta if p))
         lines.append(indent + link)
         if item.get("comments") and item["comments"] != item["link"]:

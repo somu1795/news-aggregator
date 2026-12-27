@@ -37,7 +37,7 @@ def _retry_after(response: httpx.Response) -> Optional[float]:
 class HostLimits:
     """
     Being polite to hosts: requests to one start at least a gap apart (take_turn), and one that
-    answers 429/503 is paused (back_off: its Retry-After, or 10 min doubling up to 2 h or max_pause), its
+    answers 429/503 is paused (back_off: its Retry-After if above 0, or 10 min doubling up to 2 h or max_pause), its
     strikes forgotten at its first answer after the pause (answered), or, with forgive_after, at its first
     answer that long after the pause.
 
@@ -77,7 +77,7 @@ class HostLimits:
             return state.until - time.monotonic()
         state.strikes += 1
         seconds = _retry_after(response)
-        if seconds is None:
+        if not seconds:  # None given, or no time at all (0, or a date already past): nature.com's, for days (Dec 2026)
             seconds = min(self.max_pause, settings.FEED_BACKOFF_SECONDS * 2 ** (state.strikes - 1))
         seconds = min(seconds, self.max_pause)
         state.until = time.monotonic() + seconds

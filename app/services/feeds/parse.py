@@ -6,6 +6,7 @@ discussion page and the article text the feed itself carries.
 import calendar
 import re
 import time
+from html import unescape
 from typing import Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
 
@@ -37,6 +38,20 @@ def discussion_link(link: str, comments: str | None) -> str | None:
     if not comments or urlparse(comments)._replace(fragment="").geturl() == urlparse(link)._replace(fragment="").geturl():
         return None
     return comments
+
+
+# A title's formatting, where a feed writes it: the tags go, what they hold stays. In pairs only: a tag alone is what the
+# title is about ("The <b> tag at 30")
+FORMATTING = re.compile(r"<(i|em|b|strong|span|sub|sup|cite|u|small|mark|a|font|abbr|q|s)\b[^<>]*>(.*?)</\1>", re.IGNORECASE | re.DOTALL)
+ENTITY = re.compile(r"&(#\d+|#x[0-9a-f]+|[a-z]+\d*);", re.IGNORECASE)
+
+
+def plain_title(title: str) -> str:
+    """The title as text: a feed that escapes it twice leaves tags and entities in it ("<i>Homo sapiens</i>", "&amp;")."""
+    title = ENTITY.sub(lambda entity: unescape(entity.group()), title)
+    while (plain := FORMATTING.sub(r"\2", title)) != title:  # Until there's none inside another
+        title = plain
+    return title
 
 
 IMAGE = re.compile(r"\.(jpe?g|png|gif|webp|avif)$", re.IGNORECASE)
@@ -92,17 +107,17 @@ def parse(content: bytes, source_name: str) -> List[Dict]:
         link = article_link(entry.get("link") or "")
         if not entry.get("title") or not link:
             continue  # One broken item mustn't cost the whole feed
-        if unwanted(entry.title, link):
+        title = plain_title(entry.title)
+        if unwanted(title, link):
             continue  # Not news to read: a video page, a horoscope, puzzle answers... (unwanted.py)
+        # Some feeds (Science, Nature) date their items only by their update
+        dated = entry.get("published_parsed") or entry.get("updated_parsed")
         headlines.append({
-            "title": entry.title,
+            "title": title,
             "link": link,
             "source": publisher(entry, source_name),
-            "published": (
-                calendar.timegm(entry.published_parsed)
-                if getattr(entry, "published_parsed", None)
-                else time.time()
-            ),
+            "published": calendar.timegm(dated) if dated else time.time(),
+            "undated": not dated,  # Then it keeps the time it was first seen (FeedState.date_when_first_seen)
             "last_updated": time.time(),
             "comments": discussion_link(link, entry.get("comments")),
             "feed_text": feed_text(entry),  # Not published (the API's model has no such field)

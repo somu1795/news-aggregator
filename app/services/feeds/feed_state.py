@@ -39,14 +39,17 @@ class FeedState:
 
     def date_when_first_seen(self, headlines: List[Dict]) -> None:
         """
-        Dates a headline its feed dates in the future to now, when first seen, and keeps that date while the
-        feed keeps its own (`dated_ahead`), also once that has come: otherwise it would lead "newest" until then
-        (Dec 2026: Daily Maverick's local times marked GMT, 2 hours ahead; ESPN's 10).
+        Dates a headline its feed gives no date (`undated`), or dates in the future, to now, when first seen, and
+        keeps that date: an undated one for good, one dated ahead while the feed keeps its own (`dated_ahead`),
+        also once that has come. Otherwise it would read as new at every fetch, or lead "newest" until its time
+        comes (Dec 2026: Daily Maverick's local times marked GMT, 2 hours ahead; ESPN's 10).
         """
         now, before = time.time(), {h["title"]: h for h in self.items}
         for headline in headlines:
             known, dated = before.get(headline["title"], {}), headline["published"]
-            if known.get("dated_ahead") == dated:
+            if headline.get("undated"):
+                headline["published"] = known.get("published", now)
+            elif known.get("dated_ahead") == dated:
                 headline.update(published=known["published"], dated_ahead=dated)
             elif dated > now:
                 headline.update(published=now, dated_ahead=dated)

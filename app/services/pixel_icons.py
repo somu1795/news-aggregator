@@ -31,6 +31,8 @@ COLOURS = 8
 STROKE_SHARE = 0.25  # Of a block, for a line crossing the background to take it
 FORMATS = ["ICO", "PNG", "JPEG", "GIF", "WEBP", "BMP"]  # Raster icons only; nothing else is decoded
 MAX_PIXELS = 1024 * 1024  # Larger pictures are refused, whatever the file size (~10 MB to redraw at most)
+NEAR_WHITE = 225  # A colour this light in every channel (of 255) is lost on the page, whose icons are on a light ground in both themes
+SEEN_SHARE = 0.02  # Of the visible pixels, those darker than that for a picture to show at all
 MEMORY_LIMIT = 256 * 1024 * 1024  # Of the process's address space; a 1024×1024 picture peaks at ~57 MB
 
 RGB = Tuple[int, int, int]
@@ -74,14 +76,14 @@ def _palette(pixels: List[RGB]) -> List[RGB]:
 
 
 def pixelate(data: bytes) -> Optional[Dict[Tuple[int, int], RGB]]:
-    """The icon as GRID×GRID pixels ({(x, y): colour}, transparent ones left out), or None if nothing is visible."""
+    """The icon as GRID×GRID pixels ({(x, y): colour}, transparent ones left out), or None if nothing in it would show."""
     square = _square(load(data))
     side = GRID * CELL
     detail = _resize(square, side, Image.NEAREST if square.width < side else Image.BOX)
     averaged = list(_resize(detail, GRID, Image.BOX).get_flattened_data())
     source = list(detail.get_flattened_data())
     opaque = [p[:3] for p in source if p[3] >= 128]
-    if not opaque:
+    if sum(min(colour) < NEAR_WHITE for colour in opaque) <= SEEN_SHARE * len(opaque):  # Clear, or white alone
         return None
     palette = _palette(opaque)
     nearest_cache: Dict[RGB, int] = {}
@@ -139,6 +141,14 @@ def pixel_art(data: bytes) -> Optional[bytes]:
     return to_svg(pixels) if pixels else None
 
 
+def blank(data: bytes) -> bool:
+    """Whether a picture we can read would show nothing on the page: a gap before the headline."""
+    try:
+        return pixelate(data) is None
+    except Exception:  # Not one we read, or too large: the browser may show it
+        return False
+
+
 def picture_size(data: bytes) -> int:
     """The icon's largest side in pixels (its largest picture, for an .ico); 0 if it can't be read or is too large."""
     try:
@@ -160,8 +170,8 @@ def best_pixel_art(candidates: List[bytes]) -> Tuple[int, Optional[bytes]]:
 
 def main() -> None:
     """
-    Reads framed candidate icons on stdin and writes "<size>\n<svg>" for the best one
-    (nothing if none can be redrawn), with the process's memory capped.
+    Reads framed candidate icons on stdin and writes "<size>\n<svg>" for the best one (nothing if none can be
+    redrawn); or, asked "blank", that word if the icon is (blank()). With the process's memory capped.
     """
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
     data, candidates = sys.stdin.buffer.read(), []
@@ -169,6 +179,9 @@ def main() -> None:
         (length,) = struct.unpack(">Q", data[:8])
         candidates.append(data[8:8 + length])
         data = data[8 + length:]
+    if sys.argv[1:] == ["blank"]:
+        sys.stdout.write("blank" if blank(candidates[0]) else "")
+        return
     size, svg = best_pixel_art(candidates)
     if svg:
         sys.stdout.buffer.write(b"%d\n" % size + svg)
