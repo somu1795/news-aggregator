@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from email.utils import formatdate
 from types import SimpleNamespace
 
 import httpx
@@ -107,6 +108,37 @@ async def test_a_failing_feed_keeps_its_last_headlines(poller, monkeypatch):
         await poller.fetch(client, "Outlet", FEED)
         poller.feeds[FEED].next_fetch = 0
         assert [h["title"] for h in await poller.fetch(client, "Outlet", FEED)] == ["a"]
+
+
+def rss_dated(**dates):
+    items = "".join(f"<item><title>{t}</title><link>https://outlet.example/{t}</link>"
+                    f"<pubDate>{formatdate(at, usegmt=True)}</pubDate></item>" for t, at in dates.items())
+    return f"<rss><channel><title>Outlet</title>{items}</channel></rss>".encode()
+
+
+@respx.mock
+async def test_a_headline_dated_ahead_is_dated_when_first_seen_and_stays_so(poller, mock_redis, monkeypatch):
+    seen = int(time.time())
+    dates = {"ahead": seen + 7200, "past": seen - 3600}
+    respx.get(FEED).mock(side_effect=lambda request: httpx.Response(200, content=rss_dated(**dates)))
+
+    async def dated_at(now, asked=poller):
+        monkeypatch.setattr(feed_state, "time", SimpleNamespace(monotonic=time.monotonic, time=lambda: now))
+        if FEED in asked.feeds:
+            asked.feeds[FEED].next_fetch = 0  # Due again now
+        async with httpx.AsyncClient() as client:
+            return {h["title"]: h["published"] for h in await asked.fetch(client, "Outlet", FEED)}
+
+    first_seen = {"ahead": seen, "past": seen - 3600}
+    assert await dated_at(seen) == first_seen
+    assert await dated_at(seen + 600) == first_seen
+    assert await dated_at(seen + 3 * 3600) == first_seen  # The feed's date has come: it doesn't jump to it
+    assert await feed_state.save(mock_redis, poller.feeds, [FEED])
+    restarted = FeedPoller()
+    await restarted.restore(mock_redis)
+    assert await dated_at(seen + 4 * 3600, restarted) == first_seen
+    dates["ahead"] = seen + 4 * 3600  # The outlet dates it anew, in the past by now
+    assert (await dated_at(seen + 5 * 3600))["ahead"] == seen + 4 * 3600
 
 
 def same_host_feeds(n):

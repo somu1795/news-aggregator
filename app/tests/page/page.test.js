@@ -45,6 +45,18 @@ test("s goes through newest, oldest, random and back to the mix, and the choice 
     assert.deepEqual(again.titles(), ["Old bridge reopens", "Storm warning issued", "Markets close higher"]);
 });
 
+test("a random order holds across a refresh that changes the headlines' links", async () => {
+    const stories = Array.from({ length: 12 }, (_, i) => item("Story " + i, i, { story: i + 1 }));
+    const views = { [ALL + "/" + EVERYTHING]: stories };
+    const page = await open(views, { stored: { retroSort: "random" } });
+    const order = page.titles();
+    views[ALL + "/" + EVERYTHING] = stories.map((one) => Object.assign({}, one, { link: one.link + "-decoded" }));
+    page.fetchedAt += 300;  // The next snapshot
+    await page.key("r");
+    assert.ok(page.window.document.querySelector("#list .title").href.endsWith("-decoded"));
+    assert.deepEqual(page.titles(), order);
+});
+
 test("a region tab and a topic key each open their own headlines, and the tab is remembered", async () => {
     const page = await open(VIEWS);
     await page.click(page.tab("regions", REGION));

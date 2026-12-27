@@ -76,16 +76,19 @@
         // its top headlines giving their places up after a while there.
         var SORTS = ["mix", "newest", "oldest", "random"];
         var sortMode = SORTS.indexOf(read("retroSort")) >= 0 ? read("retroSort") : SORTS[0];
-        var shuffleKeys = Object.create(null);  // Link -> random number; kept while "random" stays selected, so refreshes don't reshuffle
+        var shuffleKeys = Object.create(null);  // Story (or link) -> random number; kept while "random" stays selected, so refreshes don't reshuffle
+
+        function shuffleKey(item) {  // By story: a headline's link changes when it's decoded
+            var id = item.story != null ? "story:" + item.story : item.link;
+            if (!(id in shuffleKeys)) shuffleKeys[id] = Math.random();
+            return shuffleKeys[id];
+        }
 
         function sorted(items) {
             var copy = items.slice();
             if (sortMode === "newest") copy.sort(function (a, b) { return b.published - a.published; });
             else if (sortMode === "oldest") copy.sort(function (a, b) { return a.published - b.published; });
-            else if (sortMode === "random") {
-                copy.forEach(function (item) { if (!(item.link in shuffleKeys)) shuffleKeys[item.link] = Math.random(); });
-                copy.sort(function (a, b) { return shuffleKeys[a.link] - shuffleKeys[b.link]; });
-            }
+            else if (sortMode === "random") copy.sort(function (a, b) { return shuffleKey(a) - shuffleKey(b); });
             return copy;
         }
 

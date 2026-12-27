@@ -133,6 +133,7 @@ class FeedPoller(HostLimits):
                     return state.items
         known = {h["title"] for h in state.items}  # By title: links are rewritten once resolved (services.links.apply_resolved)
         changed = not state.items or any(h["title"] not in known for h in headlines)
+        state.date_when_first_seen(headlines)
         state.items = headlines
         state.etag = response.headers.get("etag")
         state.last_modified = response.headers.get("last-modified")
