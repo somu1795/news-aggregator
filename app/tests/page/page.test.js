@@ -57,7 +57,7 @@ test("a random order holds across a refresh that changes the headlines' links", 
     assert.deepEqual(page.titles(), order);
 });
 
-test("a bypass service gives its link beside headlines from the sites it opens", async () => {
+test("bypass gives a link through each service that opens the site, and is remembered", async () => {
     const at = (id) => JSON.parse(require("fs").readFileSync(process.env.PAGE_HTML, "utf8").split('<script id="' + id + '" type="application/json">')[1].split("</script>")[0]);
     const both = at("paywalled-data")[0], unwallOnly = at("unwall-data").find((host) => !at("paywalled-data").includes(host));
     assert.ok(at("unwall-data").includes(both));
@@ -65,14 +65,31 @@ test("a bypass service gives its link beside headlines from the sites it opens",
         item("Both open it", 1, { link: "https://www." + both + "/a?b=1" }),
         item("Only unwall opens it", 2, { link: "https://www." + unwallOnly + "/c" }),
         item("No paywall", 3)] };
-    const links = async (service) => {
-        const page = await open(views, { stored: { bypassService: service } });
-        return [...page.window.document.querySelectorAll("#list a.paywall")].map((a) => [a.textContent, a.href]);
-    };
-    assert.deepEqual(await links("archive"), [["via archive", "https://archive.ph/newest/https://www." + both + "/a?b=1"]]);
-    assert.deepEqual(await links("unwall"), [["via unwall", "https://unwall.app/www." + both + "/a?b=1"],
-        ["via unwall", "https://unwall.app/www." + unwallOnly + "/c"]]);
-    assert.deepEqual(await links("none"), []);
+    const links = (page) => [...page.window.document.querySelectorAll("#list a.paywall")].map((a) => [a.textContent, a.href]);
+    const all = [["via archive", "https://archive.ph/newest/https://www." + both + "/a?b=1"],
+        ["via unwall", "https://unwall.app/www." + both + "/a?b=1"],
+        ["via unwall", "https://unwall.app/www." + unwallOnly + "/c"]];
+
+    const page = await open(views);
+    assert.deepEqual(links(page), []);
+    await page.click(page.$("bypass"));
+    assert.equal(page.$("bypass").textContent, "bypass: on");
+    assert.deepEqual(links(page), all);
+    const saved = page.window.localStorage.getItem("bypassService");
+    await page.click(page.$("bypass"));
+    assert.deepEqual(links(page), []);
+
+    // "archive" and "unwall": a service chosen before this was on or off
+    for (const stored of [saved, "archive", "unwall"]) assert.deepEqual(links(await open(views, { stored: { bypassService: stored } })), all);
+    for (const stored of ["off", "none", "12ft"]) assert.deepEqual(links(await open(views, { stored: { bypassService: stored } })), []);
+});
+
+test("search results have the bypass links too", async () => {
+    const host = JSON.parse(require("fs").readFileSync(process.env.PAGE_HTML, "utf8").split('<script id="unwall-data" type="application/json">')[1].split("</script>")[0]).pop();
+    const page = await open({ [ALL + "/" + EVERYTHING]: [item("Storm at the paywall", 1, { link: "https://" + host + "/a" })] }, { stored: { bypassService: "on" } });
+    await page.key("/");
+    await page.type("storm");
+    assert.deepEqual([...page.window.document.querySelectorAll("#list a.paywall")].map((a) => a.href), ["https://unwall.app/" + host + "/a"]);
 });
 
 test("a region tab and a topic key each open their own headlines, and the tab is remembered", async () => {

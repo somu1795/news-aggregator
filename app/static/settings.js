@@ -15,7 +15,7 @@
         var snapBtn = document.getElementById("snap-toggle");
         var autoRefreshBtn = document.getElementById("auto-refresh");
         var backActionBtn = document.getElementById("back-action");
-        var bypassEl = document.getElementById("bypass");
+        var bypassBtn = document.getElementById("bypass");
 
         // --- Storage (may be unavailable in private windows) ---
         function read(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
@@ -43,37 +43,24 @@
         // reader, for the sites it supports. 12ft.io was removed: the service is shut down.
         function hostsIn(id) { return JSON.parse(document.getElementById(id).textContent); }
         var BYPASS_SERVICES = [
-            { id: "none", name: "off", hosts: [] },
-            { id: "archive", name: "archive", hosts: hostsIn("paywalled-data"),
+            { name: "archive", hosts: hostsIn("paywalled-data"),
                 via: function (href) { return "https://archive.ph/newest/" + href; } },
-            { id: "unwall", name: "unwall", hosts: hostsIn("unwall-data"),
+            { name: "unwall", hosts: hostsIn("unwall-data"),
                 via: function (href) { return "https://unwall.app/" + href.replace(/^https?:\/\//i, ""); } }
         ];
-        // Paywall bypass for links to paywalled sites (each service's hosts, from site.yaml), off by default
-        var bypass = read("bypassService") || "none";
-        if (!BYPASS_SERVICES.some(function (s) { return s.id === bypass; })) bypass = "none";  // e.g. a saved "12ft"
-        function bypassService() {
-            return BYPASS_SERVICES.filter(function (s) { return s.id === bypass; })[0];
-        }
-
-        // --- Bypass selector ---
+        // Links through these services beside headlines from the paywalled sites each opens (its hosts, from
+        // site.yaml), off by default. "archive" and "unwall": one service, chosen before this was on or off
+        var bypass = ["on", "archive", "unwall"].indexOf(read("bypassService")) >= 0;
         function renderBypass() {
-            while (bypassEl.childNodes.length > 1) bypassEl.removeChild(bypassEl.lastChild);
-            BYPASS_SERVICES.forEach(function (service) {
-                var b = document.createElement("button");
-                b.type = "button";
-                b.textContent = service.id === bypass ? "[" + service.name + "]" : service.name;
-                if (service.id === bypass) b.className = "on";
-                b.setAttribute("aria-pressed", service.id === bypass ? "true" : "false");
-                b.style.marginLeft = "1ch";
-                b.addEventListener("click", function () {
-                    bypass = service.id;
-                    write("bypassService", bypass);
-                    renderBypass();
-                    options.onChange();
-                });
-                bypassEl.appendChild(b);
-            });
+            bypassBtn.textContent = "bypass: " + (bypass ? "on" : "off");
+            bypassBtn.classList.toggle("on", bypass);
+            bypassBtn.setAttribute("aria-pressed", String(bypass));
+        }
+        function toggleBypass() {
+            bypass = !bypass;
+            write("bypassService", bypass ? "on" : "off");
+            renderBypass();
+            options.onChange();
         }
 
         // --- Sort ---
@@ -222,7 +209,7 @@
             snapMode = SNAP_MODES[0];
             autoRefresh = AUTO_REFRESH[0];
             backToLastTab = false;
-            bypass = "none";
+            bypass = false;
             applyTheme(DEFAULT_THEME);
             renderAll();
         }
@@ -243,13 +230,14 @@
         snapBtn.addEventListener("click", cycleSnapMode);
         autoRefreshBtn.addEventListener("click", cycleAutoRefresh);
         backActionBtn.addEventListener("click", toggleBackAction);
+        bypassBtn.addEventListener("click", toggleBypass);
         renderAll();
         renderInstall();
 
         return {
             write: write, forget: forget, reset: reset, showNote: showNote,
             toggleTheme: toggleTheme, cycleSort: cycleSort, toggleAdvanced: toggleAdvanced,
-            sorted: sorted, bypassService: bypassService,
+            sorted: sorted, bypassServices: function () { return bypass ? BYPASS_SERVICES : []; },
             siteIcons: function () { return siteIcons; },
             snapMode: function () { return snapMode; },
             autoRefreshMs: function () { return autoRefresh.ms; },

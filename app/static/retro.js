@@ -158,7 +158,7 @@
     function redrawItem(item) {
         var at = shown[item.link];
         if (!at || !at.li.parentNode || at.li.contains(document.activeElement)) return;
-        var li = renderItem(item, at.i, settings.bypassService(), search.words());
+        var li = renderItem(item, at.i, search.words());
         if (!li) return;
         at.li.parentNode.replaceChild(li, at.li);
         at.li = li;
@@ -204,7 +204,6 @@
         notice.hidden = true;
         shown = Object.create(null);
         var items = itemsToShow() || [];
-        var service = settings.bypassService();
         var words = search.words();
         var mark = true;
         var more = items.length && search.more() ? search.moreMark() : null;
@@ -215,7 +214,7 @@
                 list.appendChild(groupMark());
                 mark = false;
             }
-            var li = renderItem(item, i, service, words);
+            var li = renderItem(item, i, words);
             if (li) list.appendChild(li);
             if (li && !search.searching()) shown[item.link] = { li: li, i: i };
         });
@@ -250,11 +249,10 @@
     }
 
     // One item: its headline, a line of details and buttons, and what the buttons open
-    function renderItem(item, i, service, words) {
+    function renderItem(item, i, words) {
         var href = safeUrl(item.link);
         if (!href) return null;
         var host = hostOf(href);
-        var bypassed = viaBypass(href, service);
 
         var li = document.createElement("li");
         var num = document.createElement("span");
@@ -280,9 +278,9 @@
         if (comments) appendPart(meta, link(comments, "discuss"));
         var summary = item.summary ? summaryOf(item, i, words) : null;
         if (summary) appendPart(meta, summary.toggle);
-        var related = relatedOf(item, i, service, words);
+        var related = relatedOf(item, i, words);
         if (related) appendPart(meta, related.toggle);
-        if (bypassed !== href) appendPart(meta, link(bypassed, "via " + service.name, "paywall"));
+        appendBypasses(meta, href);
         li.appendChild(meta);
 
         // A result found only in its summary: show where, so it's clear why it's here
@@ -355,7 +353,7 @@
 
     // Other outlets' headlines about the same story (folded under this one by the server) and the
     // button that opens them: { block, toggle }, or null if there are none
-    function relatedOf(item, i, service, words) {
+    function relatedOf(item, i, words) {
         if (!item.related || !item.related.length) return null;
         var block = document.createElement("ul");
         block.className = "related";
@@ -370,8 +368,7 @@
             var from = document.createElement("span");
             from.textContent = " · " + other.source;
             row.appendChild(from);
-            var otherBypassed = viaBypass(otherHref, service);
-            if (otherBypassed !== otherHref) appendPart(row, link(otherBypassed, "via " + service.name, "paywall"));
+            appendBypasses(row, otherHref);
             var otherComments = other.comments && safeUrl(other.comments);
             if (otherComments) appendPart(row, link(otherComments, "discuss", "discuss"));
             block.appendChild(row);
@@ -385,11 +382,15 @@
         return { block: block, toggle: toggle };
     }
 
-    // A paywalled site's link through the bypass service, when one is chosen (shown as "via <service>"
-    // beside the headline, which keeps the site's own link); otherwise the link itself
-    function viaBypass(href, service) {
+    // With bypass on, a paywalled site's link through each service that opens it, as "via <service>"
+    // (the headline keeps the site's own link)
+    function appendBypasses(line, href) {
         var host = hostOf(href);
-        return service.hosts.some(function (d) { return host === d || host.endsWith("." + d); }) ? service.via(href) : href;
+        settings.bypassServices().forEach(function (service) {
+            if (service.hosts.some(function (d) { return host === d || host.endsWith("." + d); })) {
+                appendPart(line, link(service.via(href), "via " + service.name, "paywall"));
+            }
+        });
     }
 
     function appendPart(line, node) {  // " · " and the next part of a line
