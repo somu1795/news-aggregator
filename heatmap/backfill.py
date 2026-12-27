@@ -12,7 +12,6 @@ those are embedded here). Headlines already stored are skipped.
 import base64
 import json
 import sys
-from pathlib import Path
 from typing import Optional
 
 import numpy as np

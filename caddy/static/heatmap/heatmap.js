@@ -20,17 +20,12 @@
 
     var jumpEl = document.getElementById("jump");
     var grid = null, data = null, chosen = null, stories = null, lastLoad = 0, lastFrame = 0;
-
-    function applySavedTheme() {
-        try {
-            var theme = localStorage.getItem("retroTheme");
-            if (theme) document.documentElement.setAttribute("data-theme", theme);
-        } catch (e) { /* Private windows: keep the default */ }
-    }
+    var failed = false;  // The last refresh did: the map before it is shown
+    var listed = null, choices = null;  // The chosen country's stories, and the countries to choose from, as last drawn
 
     function toggleTheme() {
         var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-        document.documentElement.setAttribute("data-theme", next);
+        window.showTheme(next);  // theme.js
         try { localStorage.setItem("retroTheme", next); } catch (e) { /* Private windows: just this page */ }
         redraw();
     }
@@ -173,19 +168,28 @@
         return stories;
     }
 
+    // A country already shown is only brought up to date: what hasn't changed isn't drawn again, so a reader's focus in it
+    // stays and a screen reader doesn't read it out at every refresh
     function showCountry(code) {
-        chosen = code;
         var country = data && data.countries && data.countries[code];
-        countryEl.textContent = "";
-        countryEl.hidden = false;
-        countryEl.appendChild(element("h2", nameOf(code) + ": " + (country ? band(country) : "little signal")));
-        var body = countryEl.appendChild(element("p", "loading...", "source"));
+        var heading = nameOf(code) + ": " + (country ? band(country) : "little signal");
+        if (code !== chosen) {
+            countryEl.textContent = "";
+            countryEl.appendChild(element("h2"));
+            countryEl.appendChild(element("p", "loading...", "source"));
+            countryEl.hidden = false;
+            listed = null;
+        }
+        chosen = jumpEl.value = code;
+        if (countryEl.firstChild.textContent !== heading) countryEl.firstChild.textContent = heading;
         redraw();
         loadStories().then(function (all) {
-            if (chosen !== code) return;
-            var list = all && all[code];
-            if (list && list.length) countryEl.replaceChild(storyList(list), body);
-            else body.textContent = all ? "No stories here lately." : "Stories are unavailable right now.";
+            if (chosen !== code || !all && listed) return;  // Couldn't be loaded: those listed stay
+            var list = all && all[code] || [], now = all && JSON.stringify(list);
+            if (all && now === listed) return;
+            listed = now;
+            countryEl.replaceChild(list.length ? storyList(list) :
+                element("p", all ? "No stories here lately." : "Stories are unavailable right now.", "source"), countryEl.lastChild);
         });
     }
 
@@ -209,6 +213,8 @@
         var codes = Object.keys(data.countries || {}).sort(function (a, b) {
             return nameOf(a).localeCompare(nameOf(b));
         });
+        if (codes.join() === choices) return;  // It may be open
+        choices = codes.join();
         jumpEl.textContent = "";
         jumpEl.appendChild(element("option", "Choose a country"));
         jumpEl.firstChild.value = "";
@@ -232,6 +238,7 @@
         var age = Date.now() / 1000 - data.generated_at;
         var words = "updated " + ageWords(age);
         if (!Object.keys(data.countries || {}).length) words += ": no stories yet";
+        if (failed) words += " \u00b7 couldn't refresh";
         statusEl.textContent = words;
     }
 
@@ -253,15 +260,21 @@
             if (typeof json.generated_at !== "number" || typeof json.countries !== "object" || json.countries === null) {
                 throw new Error("unexpected file");
             }
+            failed = false;
+            if (data && json.generated_at === data.generated_at) return renderStatus();  // The same map again
             var wasStill = !data || !data.dots || !data.dots.length;
-            if (!data || json.generated_at !== data.generated_at) stories = null;
+            stories = null;
             data = json;
             renderStatus();
             renderDots();
             renderJump();
             if (chosen) showCountry(chosen); else redraw();
             if (wasStill) window.requestAnimationFrame(animate);
-        }).catch(offline);
+        }).catch(function () {
+            if (!data) return offline();
+            failed = true;  // The map stays, with its age
+            renderStatus();
+        });
     }
 
     function nearestCountry(x, y) {
@@ -294,7 +307,6 @@
     });
     window.addEventListener("resize", redraw);
 
-    applySavedTheme();
     renderTabs();
     fetch("/heatmap/map.json").then(function (response) { return response.json(); }).then(function (json) {
         grid = json;

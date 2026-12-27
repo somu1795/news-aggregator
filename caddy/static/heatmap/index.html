@@ -6,6 +6,8 @@
     <title>World news heatmap</title>
     <meta name="description" content="A live world map of how stressful each country's news is, in English-language outlets.">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#f3efe4">
+    <script src="/heatmap/theme.js"></script>
     <link rel="stylesheet" href="/static/retro.css">
     <link rel="stylesheet" href="/heatmap/heatmap.css">
     <script src="/heatmap/heatmap.js" defer></script>
@@ -28,7 +30,7 @@
         <div class="map-frame"><canvas id="map" role="img" aria-label="World map of how stressful each country's news is. Tap a country for its stories."></canvas></div>
         <p class="legend"><span class="swatch calm"></span> calm <span class="swatch stressed"></span> stressful <span class="swatch dot"></span> unusual right now</p>
         <p class="note">What English-language outlets in our feeds are saying. Not a measure of how safe a place is. Dim means little coverage.</p>
-        <select id="jump" class="jump" aria-label="Choose a country"></select>
+        <p class="jump"><label for="jump">Tap a country for its stories, or choose it:</label> <select id="jump"></select></p>
         <section id="dots" aria-label="Unusual right now" hidden></section>
         <section id="country" aria-live="polite" hidden></section>
     </main>
