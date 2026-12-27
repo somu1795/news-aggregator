@@ -42,7 +42,11 @@
     var settings = PageSettings.create({ onChange: render, onAutoRefresh: autoRefreshIfDue });
     var search = PageSearch.create({
         regions: VIEWS, topics: TOPICS, regionLabel: labelOf, topicLabel: topicLabel, getJson: getJson,
-        onChange: function () { render(); updateStatus(); }, onStatus: updateStatus
+        onChange: function () {
+            if (tabMarked === search.searching()) renderTabs();
+            render();
+            updateStatus();
+        }, onStatus: updateStatus, onOpen: searchOpened, onClose: searchClosed
     });
 
     function labelOf(id) {
@@ -77,6 +81,7 @@
         return url.pathname + url.search + url.hash;
     }
     function renderNav(el, items, selected, hrefFor, onSelect, hint) {
+        var focused = el.contains(document.activeElement);
         el.textContent = "";
         items.forEach(function (item, i) {
             var a = document.createElement("a");
@@ -97,13 +102,17 @@
             });
             el.appendChild(a);
         });
+        if (focused) focusTab(el);  // The tab chosen from the keyboard was drawn anew: a reader goes on from there
     }
+    function focusTab(el) { (el.querySelector("[aria-current]") || el.firstChild).focus({ preventScroll: true }); }
     function numberKey(i) { return String(i + 1); }
     function topicKey() { return "t: next topic"; }
+    var tabMarked = true;  // The open tab is; none is while searching, which covers every tab
     function renderTabs() {
-        renderNav(regionsEl, VIEWS, current, function (id) { return urlFor(id, currentTopic); },
+        tabMarked = !search.searching();
+        renderNav(regionsEl, VIEWS, tabMarked ? current : null, function (id) { return urlFor(id, currentTopic); },
             function (id) { selectView(id, currentTopic, true); }, numberKey);
-        renderNav(topicsEl, TOPICS, currentTopic, function (id) { return urlFor(current, id); },
+        renderNav(topicsEl, TOPICS, tabMarked ? currentTopic : null, function (id) { return urlFor(current, id); },
             function (id) { selectView(current, id, true); }, topicKey);
     }
 
@@ -183,7 +192,8 @@
 
     function setRelatedOpen(related, toggle, itemLink, open) {
         related.hidden = !open;
-        toggle.textContent = open ? "hide sources" : "+" + related.children.length + " sources";
+        var others = related.children.length;
+        toggle.textContent = open ? "hide sources" : "+" + others + (others === 1 ? " source" : " sources");
         toggle.setAttribute("aria-expanded", String(open));
         if (open) openRelated[itemLink] = true; else delete openRelated[itemLink];
     }
@@ -399,12 +409,13 @@
     }
 
     function updateStatus() {
+        var state = stateOf(current, currentTopic);
+        refreshBtn.disabled = state.loading;
         if (search.isOpen()) {
             var found = search.status();
             setStatus(found.text, "", found.busy);
             return;
         }
-        var state = stateOf(current, currentTopic);
         var label = viewName(current, currentTopic);
         if (state.data === null) {
             setStatus(state.error ? label + " \u00b7 offline" : "loading " + label + "...");
@@ -414,7 +425,8 @@
         // latest snapshot (one every 5 minutes); only an unusually old one is mentioned
         var age = " \u00b7 updated " + ago(state.loadedAt / 1000);
         if (Date.now() / 1000 - state.fetchedAt > SNAPSHOT_OLD_SECONDS) age += " \u00b7 headlines from " + ago(state.fetchedAt);
-        setStatus(label + " \u00b7 " + state.data.length + " items", age, state.loading ? " \u00b7 refreshing..." : "");
+        setStatus(label + " \u00b7 " + state.data.length + " items", age,
+            state.loading ? " \u00b7 refreshing..." : state.error ? " \u00b7 couldn't refresh" : "");
     }
 
     // The status line's three parts. Screen readers announce changes to the first and last (aria-live),
@@ -429,13 +441,22 @@
     }
 
     // --- Data ---
+    var ANSWER_MS = 15000;
+    // The response, or an error if none has come by ANSWER_MS: without a network a phone can wait for minutes. Its body may
+    // take longer
+    function inTime(asked) {
+        return new Promise(function (resolve, reject) {
+            var timer = setTimeout(function () { reject(new Error("no answer")); }, ANSWER_MS);
+            asked.then(resolve, reject).then(function () { clearTimeout(timer); });
+        });
+    }
     // An API response's body, or an error with the API's message
     function getJson(url, signal) {
         // The first tab's headlines, asked for by the page before this script arrived (retro.html): taken once
         var early = window.firstHeadlines;
         var asked = early && early.url === url && !signal ? early.response : fetch(url, { headers: { "Accept": "application/json" }, signal: signal });
         if (early && asked === early.response) window.firstHeadlines = null;
-        return asked.then(function (response) {
+        return inTime(asked).then(function (response) {
             return response.json().catch(function () { return {}; }).then(function (body) {
                 if (!response.ok) throw new Error(body.detail || body.error || "HTTP " + response.status);
                 return body;
@@ -448,7 +469,7 @@
         if (state.loading) return state.promise;
         state.loading = true;
         function isCurrent() { return region === current && topic === currentTopic; }
-        if (isCurrent()) { refreshBtn.disabled = true; updateStatus(); }
+        if (isCurrent()) updateStatus();
         var url = window.headlinesUrl(region, topic);
         var redraw = true;
         state.promise = getJson(url)
@@ -472,12 +493,27 @@
             .then(function () {
                 state.loading = false;
                 if (isCurrent()) {  // Ignore responses for a view the user has left
-                    refreshBtn.disabled = false;
                     if (redraw) render();
                     updateStatus();
                 }
             });
         return state.promise;
+    }
+
+    // An open search has a history entry of its own, over its tab's: Back closes it instead of leaving the page. When it's
+    // closed another way that entry is gone back over, and any other change to the history waits until that's done
+    var goingBack = null;  // The changes waiting, on the way back
+    function changeHistory(change) { if (goingBack) goingBack.push(change); else change(); }
+    function onSearchsEntry() { return Boolean(history.state && history.state.search); }
+    function searchOpened() {
+        changeHistory(function () {
+            if (search.isOpen() && !onSearchsEntry()) history.pushState(Object.assign({}, history.state, { search: true }), "", location.href);
+        });
+    }
+    function searchClosed() {
+        if (goingBack || !onSearchsEntry()) return;  // Closed by Back itself: already on the tab's
+        goingBack = [];
+        history.back();
     }
 
     function selectView(region, topic, byUser) {
@@ -495,9 +531,11 @@
         // the switch replaces the history entry, so Back leaves the site; with back action "last tab",
         // each switch is a history entry of its own, holding its tab
         if (byUser && changed) {
-            var entry = { region: region, topic: topic };
-            if (settings.backToLastTab()) history.pushState(entry, "", addressWithoutTab());
-            else history.replaceState(entry, "", addressWithoutTab());
+            changeHistory(function () {
+                var entry = { region: region, topic: topic };
+                if (settings.backToLastTab()) history.pushState(entry, "", addressWithoutTab());
+                else history.replaceState(entry, "", addressWithoutTab());
+            });
         }
         document.title = region === DEFAULT_VIEW && topic === DEFAULT_TOPIC ? SITE_NAME : SITE_NAME + " / " + viewName(region, topic);
         renderTabs();
@@ -516,17 +554,34 @@
     // --- Wiring ---
     refreshBtn.addEventListener("click", function () { load(current, currentTopic); });
     document.getElementById("reset").addEventListener("click", resetAll);
+    document.getElementById("to-top").addEventListener("click", function () {
+        window.scrollTo(0, 0);
+        focusTab(regionsEl);
+    });
     document.addEventListener("visibilitychange", function () {  // Catch up on returning to the tab
         autoRefreshIfDue();
         summariesIfDue();
     });
     window.addEventListener("popstate", function (event) {
-        // Back or Forward to another tab: it's in the history entry, not the address
+        if (goingBack) {  // Off the entry of a search closed without Back
+            var waiting = goingBack;
+            goingBack = null;
+            waiting.forEach(function (change) { change(); });
+            // The browser now scrolls to where the search's tab was left: not where a tab just chosen starts
+            if (waiting.length) setTimeout(function () { window.scrollTo(0, 0); }, 0);
+            return;
+        }
+        // Back or Forward to a search, or to another tab: it's in the history entry, not the address
         var entry = event.state || {};
-        selectView(isView(entry.region) ? entry.region : fromUrl("region", isView) || DEFAULT_VIEW,
-            isTopic(entry.topic) ? entry.topic : fromUrl("topic", isTopic) || DEFAULT_TOPIC, false);
-        settings.write("retroRegion", current);  // A refresh reopens the tab shown, as after a click
-        settings.write("retroTopic", currentTopic);
+        var region = isView(entry.region) ? entry.region : fromUrl("region", isView) || DEFAULT_VIEW;
+        var topic = isTopic(entry.topic) ? entry.topic : fromUrl("topic", isTopic) || DEFAULT_TOPIC;
+        if (search.isOpen() && !entry.search) search.close();
+        if (region !== current || topic !== currentTopic) {
+            selectView(region, topic, false);
+            settings.write("retroRegion", current);  // A refresh reopens the tab shown, as after a click
+            settings.write("retroTopic", currentTopic);
+        }
+        if (entry.search) search.open();
     });
     document.addEventListener("keydown", function (event) {
         if (event.ctrlKey || event.metaKey || event.altKey) return;

@@ -137,10 +137,6 @@
     var SPEEDS = [3600, 8 * 3600, 86400];  // An hour, 8 hours or a day for each second (keys 1, 2, 3)
     var NOW_SCALE_MAX = 4;  // The big moon: 24 pixels, at most 4 screen pixels each
 
-    function read(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
-    var savedTheme = read("retroTheme");
-    if (savedTheme === "dark" || savedTheme === "light") document.documentElement.setAttribute("data-theme", savedTheme);
-
     function colour(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || FALLBACK[name]; }
     function pad(n) { return (n < 10 ? "0" : "") + n; }
     function clockTime(time) { var d = new Date(time); return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
@@ -562,9 +558,7 @@
     }
     // A theme chosen on the news page in another tab
     window.addEventListener("storage", function (event) {
-        if (event.key === "retroTheme" && (event.newValue === "dark" || event.newValue === "light")) {
-            document.documentElement.setAttribute("data-theme", event.newValue);
-        }
+        if (event.key === "retroTheme") window.showTheme(event.newValue);
     });
     document.addEventListener("visibilitychange", function () {
         if (document.hidden) stop(); else schedule();

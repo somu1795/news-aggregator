@@ -171,6 +171,7 @@ async def sitemap(request: Request):
 async def manifest():
     """What a browser shows for the installed app; the icons are files Caddy serves (caddy/static)."""
     site = get_site()
+    paper = "#120f0a" if settings.DEFAULT_THEME == "dark" else "#f3efe4"  # As it opens: the page's (templates/theme.html)
     return JSONResponse({
         "name": site.name,
         "short_name": site.name,
@@ -178,8 +179,8 @@ async def manifest():
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
-        "background_color": "#120f0a",
-        "theme_color": "#120f0a",
+        "background_color": paper,
+        "theme_color": paper,
         "icons": [
             {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
             {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},

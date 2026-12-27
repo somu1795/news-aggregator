@@ -22,13 +22,12 @@
         function write(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* ignore */ } }
         function forget(key) { try { localStorage.removeItem(key); } catch (e) { /* ignore */ } }
 
-        // --- Theme: the server's DEFAULT_THEME until toggled ---
-        var DEFAULT_THEME = document.documentElement.getAttribute("data-theme");
+        // --- Theme: the server's until toggled (templates/theme.html has set the one chosen before) ---
         function isDark() {
             return document.documentElement.getAttribute("data-theme") === "dark";
         }
         function applyTheme(theme) {
-            if (theme) document.documentElement.setAttribute("data-theme", theme);
+            window.showTheme(theme);
             themeBtn.classList.toggle("on", isDark());
         }
         function toggleTheme() {
@@ -210,7 +209,7 @@
             autoRefresh = AUTO_REFRESH[0];
             backToLastTab = false;
             bypass = false;
-            applyTheme(DEFAULT_THEME);
+            applyTheme(window.defaultTheme);
             renderAll();
         }
         function renderAll() {

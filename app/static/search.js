@@ -5,7 +5,7 @@
     var cleanTitle = root.PageText.cleanTitle, escapeRegExp = root.PageText.escapeRegExp, normalize = root.PageText.normalize;
 
     // options: { regions, topics: [{ id, label }], the default first; regionLabel(id), topicLabel(id); getJson(url, signal);
-    // onChange(): the list and the status line must be drawn again, onStatus(): the status line only }
+    // onChange(): the list and the status line must be drawn again, onStatus(): the status line only; onOpen(), onClose() }
     function create(options) {
         var searchBtn = document.getElementById("search-toggle");
         var searchEl = document.getElementById("search");
@@ -131,7 +131,9 @@
                     "); reopen search to try again" : "";
         }
         function openSearch() {
+            var opened = !search.active;
             search.active = true;
+            if (opened) options.onOpen();
             searchEl.hidden = false;
             searchBtn.classList.add("on");
             searchBtn.setAttribute("aria-expanded", "true");
@@ -147,6 +149,7 @@
             searchBtn.classList.remove("on");
             searchBtn.setAttribute("aria-expanded", "false");
             stopOlder();
+            options.onClose();
             if (redraw !== false) options.onChange();
         }
 
@@ -154,7 +157,7 @@
         // Asked for once typing pauses (OLDER_DELAY_MS); a newer keystroke cancels the request in flight, and
         // recent answers are kept, so going back to a query shows its results at once. Headlines the tabs'
         // search already found are left out. 50 at a time: "more headlines" adds the next 50.
-        var OLDER_DELAY_MS = 60;
+        var OLDER_DELAY_MS = 200;  // Longer than between a typist's keys: at 60 ms nearly every letter was a request
         var OLDER_KEPT = 30;
         var older = { key: "", result: null, loading: false, error: null, timer: 0, controller: null, kept: new Map() };
 
@@ -251,8 +254,9 @@
             if (!search.index) return { text: search.error ? "search \u00b7 could not load the headlines" : "search \u00b7 loading every tab..." };
             if (!searching()) return { text: "search \u00b7 type to search " + search.index.length + " headlines in every tab" };
             var total = search.count + search.olderCount, shown = Math.min(search.count, SEARCH_LIMIT) + search.olderCount;
+            var more = older.result && older.result.next;  // The archive's come 50 at a time
             return {
-                text: "search \u00b7 " + total + (total === 1 ? " result" : " results") +
+                text: "search \u00b7 " + total + (more ? "+" : "") + (total === 1 && !more ? " result" : " results") +
                     (total > shown ? " (showing " + shown + ")" : "") +
                     (older.result ? older.result.corrected.map(function (c) {
                         return " \u00b7 showing \u201c" + c.to + "\u201d for \u201c" + c.from + "\u201d";

@@ -1,0 +1,13 @@
+{# In every page's <head>, before its stylesheet: the colour of a phone browser's bar, and the theme the reader chose, set
+   before the page is first drawn (its scripts run later: a dark page opened light for a moment). settings.js and moon.js
+   change the theme with showTheme. A page passes default_theme and csp_nonce #}
+<meta name="theme-color" content="{{ '#120f0a' if default_theme == 'dark' else '#f3efe4' }}">
+    <script nonce="{{ csp_nonce }}">
+        window.defaultTheme = document.documentElement.getAttribute("data-theme");  // The server's
+        window.showTheme = function (theme) {
+            if (theme !== "dark" && theme !== "light") return;
+            document.documentElement.setAttribute("data-theme", theme);
+            document.querySelector("meta[name=theme-color]").content = theme === "dark" ? "#120f0a" : "#f3efe4";
+        };
+        try { showTheme(localStorage.getItem("retroTheme")); } catch (e) { /* Private windows: the default */ }
+    </script>

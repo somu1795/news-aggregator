@@ -10,6 +10,8 @@ Uses the pure ASGI interface instead of BaseHTTPMiddleware to avoid:
   - Background task interference
 """
 
+import secrets
+
 import structlog
 from fastapi import Request
 from fastapi.exception_handlers import http_exception_handler as default_http_exception_handler
@@ -19,14 +21,16 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from config import settings
 from site_config import get_site
 
 logger = structlog.get_logger(__name__)
 
 templates = Jinja2Templates(directory="templates")
 
-# Error pages use the page's stylesheet (static/retro.css) and nothing else
-_CSP = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+# Error pages use the page's stylesheet (static/retro.css), the script that sets the saved theme (`script`: its nonce;
+# templates/theme.html) and nothing else
+_CSP = "default-src 'none'; {script}style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 
 class SmartExceptionMiddleware:
@@ -85,18 +89,19 @@ class SmartExceptionMiddleware:
             try:
                 # Try to render the rich error template first
                 template_name = "404.html" if status_code == 404 else "500.html"
+                nonce = secrets.token_urlsafe(16)
                 response = templates.TemplateResponse(
                     request,
                     template_name,
-                    {"detail": detail, "site": get_site()},
+                    {"detail": detail, "site": get_site(), "default_theme": settings.DEFAULT_THEME, "csp_nonce": nonce},
                     status_code=status_code,
                 )
-                response.headers["Content-Security-Policy"] = _CSP
+                response.headers["Content-Security-Policy"] = _CSP.format(script=f"script-src 'nonce-{nonce}'; ")
                 return response
             except Exception as template_exc:
                 # If templating fails, serve the static error page
                 logger.error("Template rendering failed", template=template_name, error=str(template_exc))
-                return FileResponse("templates/error.html", status_code=500, headers={"Content-Security-Policy": _CSP})
+                return FileResponse("templates/error.html", status_code=500, headers={"Content-Security-Policy": _CSP.format(script="")})
 
         # Fallback for non-HTML clients (APIs)
         return JSONResponse(

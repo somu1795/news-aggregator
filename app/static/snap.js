@@ -100,6 +100,11 @@
                 ctx.roundRect(pad, iconTop, iconSize, iconSize, 2);
                 ctx.clip();
             }
+            var ground = colour("--icon-ground");
+            if (ground && ground !== "transparent") {
+                ctx.fillStyle = ground;
+                ctx.fillRect(pad, iconTop, iconSize, iconSize);
+            }
             ctx.drawImage(icon, pad, iconTop, iconSize, iconSize);
             ctx.restore();
         }

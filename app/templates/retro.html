@@ -22,7 +22,7 @@
     <meta name="twitter:card" content="summary_large_image">
     <script type="application/ld+json">{{ {"@context": "https://schema.org", "@type": "WebSite", "name": site.name, "url": site_url,
         "description": site.description} | tojson }}</script>
-    <meta name="theme-color" content="{{ '#120f0a' if default_theme == 'dark' else '#f3efe4' }}">
+    {% include "theme.html" %}
     <!-- Before the stylesheet: a browser holds an inline script back until the stylesheets above it have loaded -->
     <script id="views-data" type="application/json">{{ views | tojson }}</script>
     <script id="topics-data" type="application/json">{{ topics | tojson }}</script>
@@ -89,7 +89,7 @@
             <span class="note" id="advanced-note" aria-live="polite"></span>
         </nav>
         <div class="search" id="search" role="search" hidden>
-            <input id="search-input" type="search" placeholder="search headlines and summaries, older ones too" aria-label="Search headlines"
+            <input id="search-input" type="search" placeholder="search headlines, old and new" aria-label="Search headlines"
                 autocomplete="off" spellcheck="false">
             <span class="note" id="search-note" aria-live="polite"></span>
         </div>
@@ -100,13 +100,14 @@
     </header>
 
     <main>
+        <noscript><p class="notice">This page needs JavaScript. The same headlines as plain text: <a href="/all.txt">all.txt</a></p></noscript>
         <ol id="list"></ol>
         <p class="notice" id="notice" hidden></p>
     </main>
 
     <footer>
         <hr class="rule">
-        <p>-- end of transmission --</p>
+        <p>-- end of transmission -- <button id="to-top" title="Back to the tabs, at the top of the page">top</button></p>
     </footer>
 
     <script id="paywalled-data" type="application/json">{{ site.paywalled_hosts | tojson }}</script>

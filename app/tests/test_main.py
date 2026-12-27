@@ -480,11 +480,17 @@ def test_clear_cache_admin_wrong_key(client):
 
 # --- Test Exception Handling ---
 
-def assert_site_styled_error_page(response):
+def assert_site_styled_error_page(response, themed=True):
     """The site's own stylesheet and nothing else: no fonts or anything from other sites, under a policy."""
     assert '<link rel="stylesheet" href="/static/retro.css">' in response.text
-    assert "https://" not in response.text and "<style" not in response.text and "<script" not in response.text
-    assert response.headers["content-security-policy"].startswith("default-src 'none'; style-src 'self';")
+    assert "https://" not in response.text and "<style" not in response.text
+    policy = response.headers["content-security-policy"]
+    assert policy.startswith("default-src 'none'; ") and "style-src 'self';" in policy
+    if themed:  # The saved theme's script and nothing else, by its nonce
+        nonce = re.search(r"script-src 'nonce-([\w-]+)'", policy).group(1)
+        assert re.findall(r"<script[^>]*>", response.text) == [f'<script nonce="{nonce}">'] and "showTheme" in response.text
+    else:
+        assert "<script" not in response.text and "script-src" not in policy
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
 
 def test_404_error_as_html(client):
@@ -525,7 +531,7 @@ def test_500_error_in_template_rendering_as_html(client):
     assert "text/html" in response.headers['content-type']
     # Check for text from the static templates/error.html template
     assert "Something went wrong." in response.text
-    assert_site_styled_error_page(response)
+    assert_site_styled_error_page(response, themed=False)
 
 # --- Test Docs Endpoint ---
 
@@ -589,6 +595,25 @@ def test_page_opens_in_the_default_theme(client, monkeypatch, theme, color):
     page = client.get("/", headers={"Accept": "text/html"}).text
     assert f'<html lang="en" data-theme="{theme}">' in page
     assert f'<meta name="theme-color" content="{color}">' in page
+
+
+@pytest.mark.parametrize("theme, color", [("light", "#f3efe4"), ("dark", "#120f0a")])
+def test_the_installed_app_opens_in_the_pages_colours(client, monkeypatch, theme, color):
+    monkeypatch.setattr(settings, "DEFAULT_THEME", theme)
+    manifest = client.get("/manifest.webmanifest").json()
+    assert manifest["background_color"] == manifest["theme_color"] == color
+
+
+@pytest.mark.parametrize("path", ["/", "/help", "/moon"])
+def test_the_saved_theme_is_set_before_the_page_is_drawn(client, path):
+    """Set by the page's deferred scripts, a dark reader's page opened light for a moment, every time."""
+    page = client.get(path, headers={"Accept": "text/html"}).text
+    assert page.index('showTheme(localStorage.getItem("retroTheme"))') < page.index('<link rel="stylesheet"')
+
+
+def test_without_javascript_the_page_leads_to_the_plain_text(client):
+    page = client.get("/", headers={"Accept": "text/html"}).text
+    assert '<a href="/all.txt">' in re.search(r"<main>.*?<noscript>(.*?)</noscript>", page, re.S).group(1)
 
 
 @pytest.mark.parametrize("accept", [None, "*/*", "text/html", "text/html,application/json;q=0.9"])

@@ -131,6 +131,19 @@ test("d switches the theme and remembers it", async () => {
     assert.equal(page.window.localStorage.getItem("retroTheme"), after);
 });
 
+test("the browser's bar takes the theme's colour, and reset goes back to the server's theme", async () => {
+    const bar = (page) => page.window.document.querySelector("meta[name=theme-color]").content;
+    const theme = (page) => page.window.document.documentElement.getAttribute("data-theme");
+    const page = await open(VIEWS, { stored: { retroTheme: "dark" } });
+    assert.deepEqual([theme(page), bar(page)], ["dark", "#120f0a"]);
+    assert.ok(page.$("theme").classList.contains("on"));
+    await page.key("d");
+    assert.deepEqual([theme(page), bar(page)], ["light", "#f3efe4"]);
+    await page.key("d");
+    await page.click(page.$("reset"));
+    assert.deepEqual([theme(page), bar(page)], ["light", "#f3efe4"]);
+});
+
 test("search finds a word in every tab's headlines and summaries, each headline once, saying where", async () => {
     const page = await open(VIEWS);
     await page.key("/");
@@ -171,6 +184,73 @@ test("a tab that can't be loaded says so, and r loads it once the server answers
     await page.key("r");
     assert.deepEqual(page.titles(), MIX.map((i) => i.title));
     assert.equal(page.$("notice").hidden, true);
+});
+
+const statusLine = (page) => page.window.document.querySelector(".status").textContent;
+
+test("a refresh that fails says so and keeps the headlines, until one works", async () => {
+    const page = await open(VIEWS);
+    page.failing = true;
+    await page.key("r");
+    assert.deepEqual(page.titles(), MIX.map((i) => i.title));
+    assert.match(statusLine(page), /updated .* · couldn't refresh$/);
+    page.failing = false;
+    await page.key("r");
+    assert.doesNotMatch(statusLine(page), /couldn't refresh/);
+});
+
+test("a server that doesn't answer is given up on after a while", async () => {
+    const long = [];
+    const page = await open(VIEWS, { setup(window) {
+        const wait = window.setTimeout;
+        window.setTimeout = (callback, ms) => ms >= 10000 ? long.push(callback) : wait(callback, ms);
+        window.fetch = () => new Promise(() => {});
+    } });
+    assert.match(statusLine(page), /^loading/);
+    long.forEach((callback) => callback());
+    await page.settle();
+    assert.match(page.$("notice").textContent, /could not load .*: no answer/);
+    assert.equal(page.$("refresh").disabled, false);
+});
+
+test("the refresh button follows the open tab: one left while it loads doesn't leave it greyed out", async () => {
+    const answers = [];
+    const page = await open(VIEWS, { setup(window) {
+        const answer = window.fetch;
+        window.fetch = (url) => url.includes("region=" + REGION) ? new Promise((resolve) => answers.push(() => resolve(answer(url)))) : answer(url);
+    } });
+    await page.click(page.tab("regions", REGION));
+    assert.equal(page.$("refresh").disabled, true);
+    await page.click(page.tab("regions", null));
+    assert.equal(page.$("refresh").disabled, false);
+    answers.forEach((go) => go());
+    await page.settle();
+    assert.equal(page.$("refresh").disabled, false);
+});
+
+test("a tab chosen from the keyboard keeps the focus, on the tab now open", async () => {
+    const page = await open(VIEWS);
+    const tab = page.tab("regions", REGION);
+    tab.focus();
+    await page.click(tab);
+    assert.equal(page.window.document.activeElement, page.tab("regions", REGION));
+    await page.key("t");  // Focus elsewhere isn't taken: it stays on the region
+    assert.equal(page.window.document.activeElement, page.tab("regions", REGION));
+});
+
+test("top, at the end of the list, goes back to the tabs", async () => {
+    const page = await open(VIEWS);
+    const scrolled = [];
+    page.window.scrollTo = (x, y) => scrolled.push([x, y]);
+    await page.click(page.$("to-top"));
+    assert.deepEqual(scrolled, [[0, 0]]);
+    assert.equal(page.window.document.activeElement, page.tab("regions", null));
+});
+
+test("one other outlet is one source", async () => {
+    const other = (n) => ({ title: "Other " + n, link: "https://other" + n + ".example/", source: "Other" });
+    const page = await open({ [ALL + "/" + EVERYTHING]: [item("One", 1, { related: [other(1)] }), item("Two", 2, { related: [other(1), other(2)] })] });
+    assert.deepEqual([...page.window.document.querySelectorAll("#list .meta button")].map((b) => b.textContent), ["+1 source", "+2 sources"]);
 });
 
 test("an empty tab says there are no headlines", async () => {
@@ -597,4 +677,25 @@ test("summaries aren't asked for before the next snapshot is due, nor while the 
     assert.equal(page.requests.length, asked + 1);  // Shown again, past due: asked once
     await later(page, 0.5);
     assert.equal(page.requests.length, asked + 1);  // The same snapshot again: not asked every 30 s while it's late
+});
+
+test("in the dark a snap's icon is drawn on a light ground, as on the page", async () => {
+    const ground = async (theme) => {
+        const seen = {}, filled = [];
+        const page = await open(SUMMARISED, { stored: { retroTheme: theme }, setup(window) {
+            snapStandIns(window, seen);
+            const context = { measureText: (text) => ({ width: text.length * 8 }), fillRect: (x, y, w, h) => filled.push([context.fillStyle, w, h]),
+                drawImage: () => filled.push("icon") };
+            window.HTMLCanvasElement.prototype.getContext = () => new Proxy(context, { get: (target, name) => name in target ? target[name] : () => {} });
+            window.Image = function () { setTimeout(() => this.onload(), 0); };
+            const style = window.getComputedStyle.bind(window);
+            const colours = { "--icon-ground": theme === "dark" ? "#f3efe4" : "transparent" };  // retro.css's (jsdom loads no stylesheet)
+            window.getComputedStyle = (element) => new Proxy(style(element), { get: (target, name) => name === "getPropertyValue" ? (key) => colours[key] || "" : target[name] });
+        } });
+        await page.click(await openSummary(page));
+        await page.settle(60);
+        return filled[filled.indexOf("icon") - 1];
+    };
+    assert.deepEqual(await ground("dark"), ["#f3efe4", 17, 17]);
+    assert.notDeepEqual(await ground("light"), ["transparent", 17, 17]);
 });

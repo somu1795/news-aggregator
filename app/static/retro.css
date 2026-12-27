@@ -4,7 +4,8 @@
     --muted: #6f685a;
     --rule: #cfc8b6;
     --accent: #a8431a;
-    --visited: #7a6a8c;
+    --visited: #706082;
+    --icon-ground: transparent;
     --moon: #d9a441;
     --moon-shade: #d3cbb6;
     --moon-crater: #b8862f;
@@ -28,6 +29,7 @@
     --rule: #3a2e1a;
     --accent: #ffd27a;
     --visited: #c99a52;
+    --icon-ground: #f3efe4;  /* Many sites' icons are black on clear: lost on the dark page */
     --moon: #f2b84b;
     --moon-shade: #3a2e1a;
     --moon-crater: #c48f3a;
@@ -148,7 +150,7 @@ mark {
 .snippet { grid-column: 2; margin: .2rem 0 .1rem; padding-left: 1.5ch; border-left: 1px solid var(--muted); font-size: .9em; }
 .snippet:has(+ .summary:not([hidden])) { display: none; }  /* The open summary shows the match in full */
 .advanced .note { flex-basis: 100%; }
-.site-icon { width: 1em; height: 1em; vertical-align: -0.125em; margin-right: .6ch; border-radius: 2px; }
+.site-icon { width: 1em; height: 1em; vertical-align: -0.125em; margin-right: .6ch; border-radius: 2px; background: var(--icon-ground); }
 .regions { display: flex; flex-wrap: wrap; gap: .25rem 1.5ch; margin-top: .9rem; }
 .regions a { color: var(--muted); text-decoration: none; }
 .regions a:hover { color: var(--accent); }
@@ -156,6 +158,7 @@ mark {
 .regions sup { font-size: .65em; color: var(--muted); font-weight: 400; margin-left: .2ch; }
 .regions + .regions { margin-top: .35rem; }
 .status { margin: .5rem 0 0; color: var(--muted); }
+@media (scripting: none) { .status { display: none; } }  /* It would say "connecting..." for ever */
 .rule { border: 0; border-top: 1px dashed var(--rule); margin: 1rem 0 0; }
 
 ol { list-style: none; margin: 0; padding: 0; }
@@ -212,10 +215,15 @@ li {
 @media (prefers-reduced-motion: reduce) { .blink { animation: none; } }
 
 footer { margin-top: 1.5rem; color: var(--muted); font-size: .85em; }
+footer button { text-decoration: underline; }
 
 @media (max-width: 480px) {
     body { font-size: 14px; padding-top: 1.5rem; }
     li { grid-template-columns: 3ch 1fr; }
+}
+@media (pointer: coarse) {  /* Phones and tablets */
+    .search input { font-size: 16px; }  /* Safari zooms the page into a smaller one */
+    .regions sup { display: none; }  /* The tabs' keys, without a keyboard */
 }
 
 /* --- The moon page (templates/moon.html, static/moon.js) --- */

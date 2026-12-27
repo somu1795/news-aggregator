@@ -9,7 +9,7 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="manifest" href="/manifest.webmanifest">
-    <meta name="theme-color" content="{{ '#120f0a' if default_theme == 'dark' else '#f3efe4' }}">
+    {% include "theme.html" %}
     <link rel="stylesheet" href="{{ assets['retro.css'] }}" nonce="{{ csp_nonce }}">
     <script src="{{ assets['sky.js'] }}" nonce="{{ csp_nonce }}" defer></script>
     <script src="{{ assets['moonart.js'] }}" nonce="{{ csp_nonce }}" defer></script>
